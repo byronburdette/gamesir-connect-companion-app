@@ -111,7 +111,7 @@ Shift layers (SPEC.md "Shift layers"; PROTOCOL.md §7):
 - [x] Slot cards: Shift badge (own / another layer / not saved)
 - [x] CLI: `load-shift <name>`; `load` needs `--shift` or `--no-shift` for a profile with a Shift layer; `list` shows the Shift layer, its owner and each slot's fit
 - [x] Selftest: Shift detection from 231 mappings; the stick/D-pad note; no-Shift profile refused as a Shift source
-- [x] Auto-swap switch (user request): built with the tooltip, but **locked off** after hardware tests showed that watching the slot suspends Shift (PROTOCOL.md §7 "App mode"). Needs a decision on what to try next
+- [x] Auto-swap switch (user request): built with the tooltip, but locked off after hardware tests showed that watching the slot suspends Shift (PROTOCOL.md §7 "App mode"). User decision: keep it simple, **hide the switch** (shown only with `GSCCA_EXPERIMENTAL_AUTO_SHIFT=1`); the other approaches are in SPEC.md "Future ideas"
 
 **Notes for future sessions (Shift layers, 2026-12-13):**
 - Verified on hardware through the UI (slot 4 + Shift layer only, everything restored afterwards): load with "Also load its Shift layer" (slot unchanged, Shift written + backed up), Shift card Restore previous, drag onto the Shift card (dialog), drag of a profile without a Shift layer (notice, no dialog), slot badge amber → green.

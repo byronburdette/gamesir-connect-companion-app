@@ -54,6 +54,8 @@ export function ShiftCard(p: Props) {
 
   const controls = (
     <div className="flex shrink-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+      {/* Auto-swap is hidden while it can't work (it suspends Shift; PROTOCOL.md §7). */}
+      {p.autoShiftAvailable && (
       <Tip content={<AutoShiftHelp available={p.autoShiftAvailable} />} className="max-w-md p-3" side="top">
         <label className={cn('flex items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 text-xs font-medium', p.autoShiftAvailable ? 'cursor-pointer hover:bg-muted' : 'text-muted-foreground')}>
           <Switch
@@ -66,6 +68,7 @@ export function ShiftCard(p: Props) {
           <Info className="size-3.5 text-muted-foreground" />
         </label>
       </Tip>
+      )}
       <DropdownMenu>
         <Tip content={p.writeBlock ?? (withShift.length ? 'Load the Shift layer saved with a profile (or drop a profile here)' : 'No library profile has its own Shift layer yet')}>
           <span>

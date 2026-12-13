@@ -461,6 +461,7 @@ export function SettingsDialog({ open, s, onClose, onToast }: { open: boolean; s
             )}
           </div>
         </div>
+        {s.autoShiftAvailable && (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2">
             <Switch
@@ -475,6 +476,7 @@ export function SettingsDialog({ open, s, onClose, onToast }: { open: boolean; s
             <AutoShiftHelp available={s.autoShiftAvailable} />
           </div>
         </div>
+        )}
         <p className="border-t pt-3 text-[11px] text-muted-foreground">
           GameSir Connect Companion App · unofficial, not affiliated with GameSir. Remaps are edited in GameSir Connect; this app saves and loads slots.
         </p>
