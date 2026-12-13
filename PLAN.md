@@ -121,8 +121,17 @@ Shift layers (SPEC.md "Shift layers"; PROTOCOL.md §7):
 - Settings load strips a UTF-8 BOM (PowerShell 5 / Notepad add one).
 
 Polish and packaging:
-- [ ] Errors: dongle unplugged, controller asleep, write interrupted part-way (offer restore from backup)
-- [ ] Wired USB support, if it's easy
-- [ ] Generic app icon; `electron-builder` NSIS installer (Start menu, desktop shortcut, uninstaller)
-- [ ] README (install, SmartScreen warning for the unsigned installer, CLI usage, safety notes)
-- [ ] Notes and commit. **Stop for review.**
+- [x] Errors: dongle unplugged, controller asleep, write interrupted part-way (offer restore from backup)
+  - Live status: the main process enumerates every 3 s (no device opened) and republishes on any change (unplugged, asleep, Connect started, cable). It reads slots only while the window is focused; otherwise slots are marked stale until focus.
+  - Interrupted write: `writeSlot` throws `WriteFailure` (block + backup file); the dialog offers **Try again** and **Put back previous contents…** (switches to a restore of that block). Fault injection for tests: `GSCCA_TEST_INTERRUPT_AFTER_RANGES=N`.
+  - Tested 2026-12-13: interrupted "Slot 2 test" → slot 4 after 1 of 2 ranges, restored from the dialog, verified. Dongle unplug/replug, controller asleep and cable connect all showed up live in the app.
+- [x] Wired USB support, if it's easy
+  - Already in the driver (PIDs 0x101D, 0x1053). Proven on 0x1053 (2026-12-13): `list` matches the dongle read exactly; slot 4 load + restore verified; the app works. Labelled "USB cable".
+  - A flaky cable made the controller drop off USB ("Device Descriptor Request Failed"); the app showed a read error, then "No controller found". The error view now suggests another cable; README says so too.
+- [x] Generic app icon; `electron-builder` NSIS installer (Start menu, desktop shortcut, uninstaller)
+  - Icon: `build/icon.svg` → `build/icon.png` (512 px, rendered with Electron offscreen; no image tools needed). Rerender after editing the SVG.
+  - `npm run dist` → `release/GameSir-Connect-Companion-Setup-<ver>.exe` (per-user, assisted, x64, unsigned). `asarUnpack` keeps node-hid's native binary outside the asar; `npmRebuild: false` (prebuild only).
+  - Installed CLI: `build/gscca.cmd` is copied next to the exe and runs `resources\app.asar\out\cli\index.js` with `ELECTRON_RUN_AS_NODE=1`.
+  - Tested 2026-12-13: packaged app reads the controller (screenshot); silent install (`/S /D=…`) → CLI `status`/`list`/`selftest` OK, Start menu + desktop shortcuts; silent uninstall removes files, shortcuts and the uninstall registry key, keeps `%APPDATA%` settings.
+- [x] README (install, SmartScreen warning for the unsigned installer, CLI usage, safety notes, unofficial disclaimer)
+- [x] Notes and commit. **Stop for review.**

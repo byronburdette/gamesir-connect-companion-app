@@ -6,7 +6,7 @@ import { Tip } from './ui/tooltip'
 
 function Status({ s }: { s: AppState }) {
   const d = s.device
-  const conn = d.connection === 'wired' ? 'wired (USB)' : 'the 2.4 GHz dongle'
+  const conn = d.connection === 'wired' ? 'USB cable' : 'the 2.4 GHz dongle'
   switch (d.status) {
     case 'loading':
       return (

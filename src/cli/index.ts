@@ -156,7 +156,7 @@ async function cmdList(a: Args): Promise<void> {
     return
   }
   if (s.connectRunning !== 'no') {
-    say(`${driver.name}: connected via ${detection.connection} (${json.vidpid}).`)
+    say(`${driver.name}: connected via ${detection.connection === 'wired' ? 'USB cable' : '2.4 GHz dongle'} (${json.vidpid}).`)
     json.status = 'connect_running'
     if (a.flags.json) console.log(JSON.stringify(json, null, 2))
     return
@@ -181,7 +181,7 @@ async function cmdList(a: Args): Promise<void> {
   const shiftHex = result.shift ? toHex(result.shift) : undefined
   const shiftOwners = shiftHex ? lib.entries.filter((e) => e.profile.origin.model === driver.id && e.profile.blocks.shift === shiftHex) : []
 
-  say(`${driver.name}: connected via ${detection.connection} (${json.vidpid}). Firmware ${result.info.firmware}${result.info.dongleFirmware ? `, dongle ${result.info.dongleFirmware}` : ''}.`)
+  say(`${driver.name}: connected via ${detection.connection === 'wired' ? 'USB cable' : '2.4 GHz dongle'} (${json.vidpid}). Firmware ${result.info.firmware}${result.info.dongleFirmware ? `, dongle ${result.info.dongleFirmware}` : ''}.`)
   say(`Active slot: ${result.active === 5 ? 'Shift layer' : result.active}`)
   json.status = 'ready'
   json.firmware = result.info.firmware

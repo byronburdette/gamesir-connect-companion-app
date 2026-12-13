@@ -5,7 +5,7 @@
 import { BrowserWindow, dialog, shell } from 'electron'
 import { promises as fs } from 'node:fs'
 import { basename, join } from 'node:path'
-import { DRIVERS, getDriver, scan, withController, type FoundController } from '../protocol/session'
+import { DRIVERS, getDriver, scan, withController, type FoundController, type ScanResult } from '../protocol/session'
 import type { DecodedBlock, Driver, Remap } from '../protocol/types'
 import { ProtocolError } from '../protocol/types'
 import { differsOnlyInMask, fromHex, slotHash, toHex, validateProfile, PROFILE_FORMAT, PROFILE_FORMAT_VERSION, type ProfileFile } from '../library/profile'
@@ -18,6 +18,7 @@ import {
   sourceFromProfile,
   sourceFromProfileShift,
   writeSlot,
+  WriteFailure,
   type WriteSource
 } from '../core/operations'
 import type {
@@ -40,6 +41,12 @@ import type {
 } from '../shared/api'
 
 const SLOT_REREAD_MS = 60_000
+/**
+ * Live status: how often USB devices are enumerated (and GameSir Connect's process checked) to notice
+ * the dongle being unplugged, the controller sleeping/waking, or Connect starting. Enumeration only:
+ * the controller is never opened by this (any command suspends Shift; PROTOCOL.md §7).
+ */
+const WATCH_MS = 3_000
 /** Auto Shift swap: how often the active slot is checked while the feature is on. */
 export const AUTO_SHIFT_MS = 2_000
 /**
@@ -87,6 +94,8 @@ export class AppService {
   private autoTimer?: ReturnType<typeof setInterval>
   private autoTicking = false
   private autoLastActive?: number
+  private watchTimer?: ReturnType<typeof setInterval>
+  private lastScanKey = ''
   private state: AppState = {
     connectRunning: 'no',
     device: { status: 'loading' },
@@ -112,6 +121,40 @@ export class AppService {
     this.state.theme = s.theme ?? 'system'
     this.state.autoShift = AUTO_SHIFT_AVAILABLE && s.autoShiftSwap === true
     if (this.state.autoShift) this.startAuto()
+    this.watchTimer = setInterval(() => void this.watchTick(), WATCH_MS)
+  }
+
+  /** What enumeration sees, as a string: a change means the device status changed. */
+  private scanKey(s: ScanResult): string {
+    const c = s.controllers.map((x) => `${x.detection.device.productId}:${x.detection.state}`).sort().join(',')
+    const u = s.unsupported.map((x) => x.productId).sort().join(',')
+    return `${s.connectRunning}|${c}|${u}`
+  }
+
+  /**
+   * Live status (enumeration only). On a change, update the status; read the slots only if the
+   * window is focused (the user is looking), otherwise mark them stale so focus re-reads them.
+   */
+  private async watchTick(): Promise<void> {
+    await this.exclusive(async () => {
+      let s: ScanResult
+      try {
+        s = await scan()
+      } catch {
+        return
+      }
+      if (this.scanKey(s) === this.lastScanKey) return
+      const focused = !!this.getWindow()?.isFocused()
+      await this.refreshDevice(false, { scanned: s, allowRead: focused })
+      this.recomputeSlots()
+      this.publish()
+    }, true).catch(() => undefined)
+  }
+
+  /** Stop background timers (app quitting). */
+  dispose(): void {
+    if (this.watchTimer) clearInterval(this.watchTimer)
+    this.stopAuto()
   }
 
   getState(): AppState {
@@ -157,14 +200,15 @@ export class AppService {
     })
   }
 
-  private async refreshDevice(full: boolean): Promise<void> {
-    let s
+  private async refreshDevice(full: boolean, opts: { scanned?: ScanResult; allowRead?: boolean } = {}): Promise<void> {
+    let s: ScanResult
     try {
-      s = await scan()
+      s = opts.scanned ?? (await scan())
     } catch (e) {
       this.state.device = { status: 'error', error: (e as Error).message }
       return
     }
+    this.lastScanKey = this.scanKey(s)
     this.state.connectRunning = s.connectRunning
     const ready = s.controllers.find((c) => c.detection.state === 'ready')
     const any = ready ?? s.controllers[0]
@@ -213,6 +257,12 @@ export class AppService {
     const due = full || !this.slotBytes.size || this.state.slotsStale || Date.now() - this.slotsReadAt > SLOT_REREAD_MS
     if (!due) {
       this.state.device = base
+      return
+    }
+    if (opts.allowRead === false) {
+      // Noticed in the background: don't talk to the controller now; read when the window is focused.
+      this.state.device = base
+      this.markStale()
       return
     }
     try {
@@ -551,7 +601,10 @@ export class AppService {
       } catch (e) {
         await this.afterChange(true).catch(() => undefined)
         const prefix = done.length ? `${done.join(' ')} But then: ` : ''
-        return { ok: false, message: prefix + (e as Error).message, backupFiles }
+        // A failure part-way through a write: say which block may be changed and where its backup is.
+        const wf = e instanceof WriteFailure ? e : undefined
+        if (wf?.backupFile) backupFiles.push(wf.backupFile)
+        return { ok: false, message: prefix + (e as Error).message, backupFiles, failedBlock: wf?.target, restorable: !!wf?.backupFile }
       }
     })
   }

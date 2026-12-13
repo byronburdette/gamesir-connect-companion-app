@@ -133,7 +133,18 @@ function Warn({ children }: { children: React.ReactNode }) {
 
 const userList = (us: { label: string; name?: string }[]) => us.map((u) => (u.name ? `${u.label} (${u.name})` : u.label)).join(', ')
 
-export function WriteDialog({ req, names, onClose }: { req: WriteRequest | null; names: Record<string, string>; onClose: () => void }) {
+export function WriteDialog({
+  req,
+  names,
+  onClose,
+  onSwitch
+}: {
+  req: WriteRequest | null
+  names: Record<string, string>
+  onClose: () => void
+  /** Replace this request with another (used to offer a restore after a failed write). */
+  onSwitch: (req: WriteRequest) => void
+}) {
   const [plan, setPlan] = useState<PlanView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [phase, setPhase] = useState<'planning' | 'review' | 'writing' | 'done'>('planning')
@@ -268,7 +279,7 @@ export function WriteDialog({ req, names, onClose }: { req: WriteRequest | null;
             {outcome.ok ? <CheckCircle2 className="mt-px size-4 shrink-0" /> : <XCircle className="mt-px size-4 shrink-0" />}
             <div className="flex flex-col gap-1">
               <span className="font-medium">{outcome.message}</span>
-              {outcome.backupFiles.map((f) => (
+              {outcome.backupFiles.filter((f) => !outcome.message.includes(f)).map((f) => (
                 <span key={f} className="break-all text-xs text-muted-foreground">
                   Previous contents backed up to {f}
                 </span>
@@ -278,7 +289,28 @@ export function WriteDialog({ req, names, onClose }: { req: WriteRequest | null;
         )}
 
         <DialogFooter>
-          {phase === 'done' || error || nothingToDo ? (
+          {phase === 'done' && outcome && !outcome.ok ? (
+            <>
+              <Button variant="outline" onClick={onClose}>
+                Close
+              </Button>
+              {outcome.restorable && outcome.failedBlock && (
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    onSwitch({
+                      slot: outcome.failedBlock!,
+                      slotLabel: outcome.failedBlock === 'shift' ? 'the Shift layer' : `Slot ${outcome.failedBlock}`,
+                      source: { kind: 'restore' }
+                    })
+                  }
+                >
+                  Put back previous contents…
+                </Button>
+              )}
+              <Button onClick={write}>Try again</Button>
+            </>
+          ) : phase === 'done' || error || nothingToDo ? (
             <Button onClick={onClose}>Close</Button>
           ) : (
             <>

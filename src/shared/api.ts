@@ -169,6 +169,10 @@ export interface WriteOutcome {
   ok: boolean
   message: string
   backupFiles: string[]
+  /** On failure part-way through a write: the block ('1'..'4' or 'shift') that may be partly changed. */
+  failedBlock?: string
+  /** On such a failure: its previous contents were backed up, so it can be put back. */
+  restorable?: boolean
 }
 
 export interface SaveRequest {

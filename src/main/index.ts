@@ -44,6 +44,8 @@ function createWindow(): void {
     title: 'GameSir Connect Companion App',
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b0d12' : '#f6f7f9',
     autoHideMenuBar: true,
+    // Packaged, the window takes the exe's icon; in development, use the source icon.
+    ...(app.isPackaged ? {} : { icon: join(__dirname, '../../build/icon.png') }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -90,3 +92,4 @@ app.on('second-instance', () => {
   }
 })
 app.on('window-all-closed', () => app.quit())
+app.on('before-quit', () => service.dispose())

@@ -34,12 +34,14 @@ function EmptySlots({ s }: { s: AppState }) {
       ? { icon: <Loader2 className="size-6 animate-spin" />, title: 'Looking for your controller…', body: 'Checking for the dongle and reading the slots.' }
       : d.status === 'asleep'
         ? { icon: <BatteryWarning className="size-6" />, title: 'Controller is off or asleep', body: 'The dongle is plugged in. Press any button on the controller to wake it, then refresh.' }
-        : s.connectRunning === 'yes'
+        : d.status === 'ready'
+          ? { icon: <Gamepad2 className="size-6" />, title: 'Controller connected', body: 'Click Refresh to read the slots.' }
+          : s.connectRunning === 'yes'
           ? { icon: <Gamepad2 className="size-6" />, title: 'GameSir Connect is running', body: 'Close GameSir Connect to read the slots. Both apps can’t use the dongle at the same time.' }
           : d.status === 'unsupported'
             ? { icon: <Gamepad2 className="size-6" />, title: 'Unsupported model', body: 'A GameSir device is connected, but this app doesn’t support it yet.' }
             : d.status === 'error'
-              ? { icon: <Unplug className="size-6" />, title: 'Couldn’t read the controller', body: d.error ?? '' }
+              ? { icon: <Unplug className="size-6" />, title: 'Couldn’t read the controller', body: `${d.error ?? ''} Wait a moment and click Refresh.${d.connection === 'wired' ? ' If it keeps happening on a USB cable, try another cable: some only charge reliably and drop the data connection.' : ''}` }
               : { icon: <Unplug className="size-6" />, title: 'No controller found', body: 'Plug in the dongle (or the USB cable) and switch the controller on.' }
   return (
     <div className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-card/50 p-8 text-center">
@@ -214,7 +216,7 @@ export default function App() {
       </DndContext>
 
       <SaveDialog slot={saveSlot} onClose={() => setSaveSlot(null)} onSaved={(n) => toast.success(`Saved “${n}” to the library`)} />
-      <WriteDialog req={writeReq} names={s.buttonNames} onClose={() => setWriteReq(null)} />
+      <WriteDialog req={writeReq} names={s.buttonNames} onClose={() => setWriteReq(null)} onSwitch={setWriteReq} />
       <EditDialog profile={editing} onClose={() => setEditing(null)} onDone={(m) => toast.success(m)} />
       <DeleteDialog profile={deleting} onClose={() => setDeleting(null)} onDone={(m) => toast.success(m)} />
       <SettingsDialog open={settings} s={s} onClose={() => setSettings(false)} onToast={(m, err) => (err ? toast.error(m) : toast.success(m))} />

@@ -12,7 +12,8 @@
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "npm run build:test && gscca.cmd selftest",
-    "build:test": "npm run build:cli"
+    "build:test": "npm run build:cli",
+    "dist": "npm run build && electron-builder --win nsis"
   },
   "dependencies": {
     "node-hid": "^3.4.0"
@@ -33,6 +34,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "esbuild": "^0.28.2",
     "lucide-react": "^1.91.0",
@@ -43,5 +45,50 @@
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
+  },
+  "author": "GameSir Connect Companion App contributors",
+  "build": {
+    "appId": "app.gscca.companion",
+    "productName": "GameSir Connect Companion App",
+    "executableName": "GameSir Connect Companion",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/node-hid/**"
+    ],
+    "npmRebuild": false,
+    "extraFiles": [
+      {
+        "from": "build/gscca.cmd",
+        "to": "gscca.cmd"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "GameSir Connect Companion",
+      "uninstallDisplayName": "GameSir Connect Companion App",
+      "artifactName": "GameSir-Connect-Companion-Setup-${version}.${ext}"
+    }
   }
 }

@@ -24,7 +24,7 @@ Code references are to the pretty-printed bundle `d:\webapps\gamesir-re\pretty\m
 - Open the HID collection with **usage page `0xFFF0`** (vendor-defined). On Windows that is `...&MI_01&Col04#...`, the same for wired and dongle.
 - **The dongle changes USB identity with the controller's state.** Connect's log shows `3537/0575` ("USB Input Device") ↔ `3537/100B` ("USB Composite Device") re-enumerations that line up with the controller waking and sleeping (e.g. 10:05 → 0575 after about 10 min idle, back to 100B at 11:49), not with Connect starting. So "dongle present, controller off" is detected **by enumeration alone**.
 - Match on VID + PID + `usagePage === 0xFFF0`. Do **not** match on the `Col04` path text.
-- **Wired support should come almost for free:** same proxy, same usage page, same packets.
+- **Wired works with the same packets (proven 2026-12-13):** on 0x1053 the same usage page and commands read every block and wrote slot 4 (load + restore, all bytes verified). No dongle firmware is reported over a cable. The controller exposes an Xbox 360 (XInput) interface plus the HID collections. A poor cable gave "Device Descriptor Request Failed" and dropped the device 3 s after it appeared (a write then fails with Windows error 0x3E3); another cable worked at once.
 - GameSir Connect is a single-instance Electron app that **quits when its window closes** (no tray icon). The process to check for is `GameSir Connect.exe`.
 
 ## 3. Packets

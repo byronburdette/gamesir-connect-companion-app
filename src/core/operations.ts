@@ -9,6 +9,18 @@ import { diffRanges, type Range } from '../protocol/diff'
 import { withController, type FoundController } from '../protocol/session'
 import type { DeviceInfo, Driver, Transport } from '../protocol/types'
 import { ProtocolError } from '../protocol/types'
+
+/** A write that failed after the block may have changed: carries the block and its backup, for recovery. */
+export class WriteFailure extends ProtocolError {
+  constructor(
+    message: string,
+    code: ProtocolError['code'],
+    readonly target: string,
+    readonly backupFile?: string
+  ) {
+    super(message, code)
+  }
+}
 import { backupsDirFor } from '../library/paths'
 import { fromHex, toHex, type ProfileFile } from '../library/profile'
 import type { PacketLog } from '../protocol/hid-transport'
@@ -192,14 +204,19 @@ export async function writeSlot(found: FoundController, slot: string, src: Write
     const total = p.ranges.reduce((n, r) => n + r.end - r.start, 0)
     let done = 0
     try {
-      for (const r of p.ranges) {
+      // Dev-only fault injection to test recovery: GSCCA_TEST_INTERRUPT_AFTER_RANGES=N stops after N ranges.
+      const stopAfter = Number(process.env['GSCCA_TEST_INTERRUPT_AFTER_RANGES'] ?? NaN)
+      for (const [i, r] of p.ranges.entries()) {
+        if (i === stopAfter) throw new ProtocolError('Simulated interruption (GSCCA_TEST_INTERRUPT_AFTER_RANGES)', 'TIMEOUT')
         await driver.writeRange(t, slot, r.start, p.target.subarray(r.start, r.end), (d) => opts.onProgress?.('write', done + d, total))
         done += r.end - r.start
       }
     } catch (e) {
-      throw new ProtocolError(
+      throw new WriteFailure(
         `Writing was interrupted after ${done} of ${total} bytes: ${(e as Error).message}. The block may be partly changed; its previous contents are in ${backupFile ?? alreadySavedAs} (use restore).`,
-        e instanceof ProtocolError ? e.code : 'BAD_REPLY'
+        e instanceof ProtocolError ? e.code : 'BAD_REPLY',
+        slot,
+        backupFile
       )
     }
 
@@ -207,9 +224,11 @@ export async function writeSlot(found: FoundController, slot: string, src: Write
     const bad: number[] = []
     for (let i = 0; i < after.length; i++) if (after[i] !== p.target[i]) bad.push(i)
     if (bad.length)
-      throw new ProtocolError(
+      throw new WriteFailure(
         `Read-back check FAILED: ${bad.length} byte(s) differ (first at 0x${bad[0].toString(16)}). Previous contents: ${backupFile ?? alreadySavedAs}`,
-        'BAD_REPLY'
+        'BAD_REPLY',
+        slot,
+        backupFile
       )
     return { plan: p, backupFile, alreadySavedAs, written: true }
   }, opts.log)

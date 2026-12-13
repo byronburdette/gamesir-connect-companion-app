@@ -134,7 +134,7 @@ The detailed checklist is in PLAN.md. In summary:
 
 - Don't touch the firmware or update files, ever.
 - Refuse to open the device at all (read or write) while GameSir Connect is running, so the two don't fight over the dongle.
-- Wired USB may show up under a different PID or interface. Support the dongle first and wired second if it's easy.
+- Wired USB may show up under a different PID or interface. Support the dongle first and wired second if it's easy. *Done in step 5: wired (0x1053) uses the same protocol and is proven on hardware; 0x101D is assumed the same but untested.*
 - Ask me before anything that writes to the controller until step 3 is proven.
 
 ## How to work
