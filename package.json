@@ -1,7 +1,7 @@
 {
   "name": "gamesirconnectcompanionapp",
   "productName": "GameSir Connect Companion App",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Unofficial companion app for saving and loading GameSir controller profile slots. Not affiliated with GameSir.",
   "private": true,
   "main": "./out/main/index.js",
