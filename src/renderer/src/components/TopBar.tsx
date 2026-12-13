@@ -1,0 +1,103 @@
+import { AlertTriangle, BatteryWarning, Gamepad2, Loader2, Plug, RefreshCw, Settings, Unplug, XCircle } from 'lucide-react'
+import type { AppState } from '../../../shared/api'
+import { Badge } from './ui/badge'
+import { Button } from './ui/button'
+import { Tip } from './ui/tooltip'
+
+function Status({ s }: { s: AppState }) {
+  const d = s.device
+  const conn = d.connection === 'wired' ? 'wired (USB)' : 'the 2.4 GHz dongle'
+  switch (d.status) {
+    case 'loading':
+      return (
+        <Badge variant="muted">
+          <Loader2 className="animate-spin" /> Looking for the controller…
+        </Badge>
+      )
+    case 'ready':
+      return (
+        <Badge variant="success">
+          <Plug /> {d.modelName} · connected via {conn}
+        </Badge>
+      )
+    case 'connect_running':
+      return (
+        <Badge variant="success">
+          <Plug /> {d.modelName} · connected via {conn}
+        </Badge>
+      )
+    case 'asleep':
+      return (
+        <Tip content="The dongle is plugged in, but the controller is off, asleep or not paired. Press a button to wake it, then refresh.">
+          <Badge variant="warning">
+            <BatteryWarning /> {d.modelName}: dongle plugged in · controller off or asleep
+          </Badge>
+        </Tip>
+      )
+    case 'unsupported':
+      return (
+        <Badge variant="info">
+          <Gamepad2 /> Unsupported model: {d.unsupported?.map((u) => `${u.product ?? 'unknown'} (${u.vidpid})`).join(', ')}
+        </Badge>
+      )
+    case 'error':
+      return (
+        <Tip content={d.error}>
+          <Badge variant="danger">
+            <XCircle /> Controller error
+          </Badge>
+        </Tip>
+      )
+    default:
+      return (
+        <Badge variant="muted">
+          <Unplug /> No controller found
+        </Badge>
+      )
+  }
+}
+
+export function TopBar({ s, onSettings }: { s: AppState; onSettings: () => void }) {
+  const d = s.device
+  return (
+    <header className="flex flex-col border-b bg-card">
+      <div className="flex h-12 items-center gap-3 px-4">
+        <div className="flex items-center gap-2 font-semibold">
+          <span className="grid size-6 place-items-center rounded-md bg-primary text-primary-foreground">
+            <Gamepad2 className="size-4" />
+          </span>
+          <span className="text-[14px]">Connect Companion</span>
+        </div>
+        <div className="mx-1 h-5 w-px bg-border" />
+        <Status s={s} />
+        {d.firmware && (
+          <span className="text-xs text-muted-foreground">
+            Firmware {d.firmware}
+            {d.dongleFirmware ? ` · dongle ${d.dongleFirmware}` : ''}
+          </span>
+        )}
+        {d.status === 'ready' && d.tested === false && <Badge variant="info">Untested model · read-only</Badge>}
+        <div className="ml-auto flex items-center gap-1">
+          <Tip content="Re-read the controller and library">
+            <Button variant="ghost" size="sm" onClick={() => window.gscca.refresh(true)} disabled={s.busy}>
+              <RefreshCw className={s.busy ? 'animate-spin' : ''} /> Refresh
+            </Button>
+          </Tip>
+          <Tip content="Settings">
+            <Button variant="ghost" size="icon-sm" onClick={onSettings} aria-label="Settings">
+              <Settings />
+            </Button>
+          </Tip>
+        </div>
+      </div>
+      {s.connectRunning !== 'no' && (
+        <div className="flex items-center gap-2 border-t border-warning/30 bg-warning/12 px-4 py-1.5 text-xs font-medium text-warning">
+          <AlertTriangle className="size-3.5" />
+          {s.connectRunning === 'yes'
+            ? 'GameSir Connect is running. Everything that uses the controller is turned off until you close it (both apps can’t share the dongle).'
+            : 'Couldn’t check whether GameSir Connect is running, so the controller won’t be used.'}
+        </div>
+      )}
+    </header>
+  )
+}

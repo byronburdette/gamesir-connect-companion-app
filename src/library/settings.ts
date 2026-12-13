@@ -9,6 +9,8 @@ import { appDataDir, profilesDir } from './paths'
 export interface Settings {
   /** Absolute path of the profile library folder. Unset = default (<app data>/profiles). */
   libraryDir?: string
+  /** App theme; 'system' follows the Windows light/dark setting. */
+  theme?: 'system' | 'light' | 'dark'
 }
 
 const settingsFile = () => join(appDataDir(), 'settings.json')

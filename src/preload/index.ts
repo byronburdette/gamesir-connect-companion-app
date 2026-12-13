@@ -1,4 +1,37 @@
-// Placeholder preload: the typed IPC API is added in PLAN.md step 4.
-import { contextBridge } from 'electron'
+// Exposes the typed API (src/shared/api.ts) as window.gscca. Nothing else from Node/Electron leaks out.
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { IPC, type AppState, type GsccaApi, type WriteProgress } from '../shared/api'
 
-contextBridge.exposeInMainWorld('gscca', { version: '0.1.0' })
+const call =
+  (method: string) =>
+  (...args: unknown[]) =>
+    ipcRenderer.invoke(IPC.invoke, method, args)
+
+const api: GsccaApi = {
+  getState: call('getState') as GsccaApi['getState'],
+  refresh: call('refresh') as GsccaApi['refresh'],
+  saveSlot: call('saveSlot') as GsccaApi['saveSlot'],
+  planWrite: call('planWrite') as GsccaApi['planWrite'],
+  executeWrite: call('executeWrite') as GsccaApi['executeWrite'],
+  updateProfile: call('updateProfile') as GsccaApi['updateProfile'],
+  duplicateProfile: call('duplicateProfile') as GsccaApi['duplicateProfile'],
+  deleteProfile: call('deleteProfile') as GsccaApi['deleteProfile'],
+  importProfiles: call('importProfiles') as GsccaApi['importProfiles'],
+  exportProfile: call('exportProfile') as GsccaApi['exportProfile'],
+  openLibraryFolder: call('openLibraryFolder') as GsccaApi['openLibraryFolder'],
+  chooseLibraryFolder: call('chooseLibraryFolder') as GsccaApi['chooseLibraryFolder'],
+  resetLibraryFolder: call('resetLibraryFolder') as GsccaApi['resetLibraryFolder'],
+  setTheme: call('setTheme') as GsccaApi['setTheme'],
+  onState(cb) {
+    const h = (_: IpcRendererEvent, s: AppState) => cb(s)
+    ipcRenderer.on(IPC.state, h)
+    return () => ipcRenderer.removeListener(IPC.state, h)
+  },
+  onProgress(cb) {
+    const h = (_: IpcRendererEvent, p: WriteProgress) => cb(p)
+    ipcRenderer.on(IPC.progress, h)
+    return () => ipcRenderer.removeListener(IPC.progress, h)
+  }
+}
+
+contextBridge.exposeInMainWorld('gscca', api)

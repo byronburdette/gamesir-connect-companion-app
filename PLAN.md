@@ -79,16 +79,26 @@ Requirements live in SPEC.md. This file tracks progress. Stop after each numbere
 
 ## Step 4: Electron app (UI only, no new protocol code)
 
-- [ ] Main process: IPC handlers wrapping the protocol module and library; typed preload API
-- [ ] Tailwind + shadcn/ui setup; theme from `nativeTheme` with a manual override (dark first)
-- [ ] Top bar: status (connected / not found / controller off / Connect running / unsupported model with VID/PID), firmware, Refresh; refresh on window focus
-- [ ] Slot cards (count from the driver): matched profile or "Unsaved / modified", key-cap remap summary, active marker, Save as… / Load profile…
-- [ ] Library panel: list, rename, duplicate, delete, import/export, Open library folder, **choose library folder** (e.g. Google Drive; uses `src/library/settings.ts`)
-- [ ] Assign by drag (dnd-kit) or click-then-click
-- [ ] Load flow: old → new preview, confirm, progress, read-back verify, result; "Restore previous" from the newest backup
-- [ ] Device actions disabled (stale data shown) while GameSir Connect is running
-- [ ] Fits ~1000×700 without scrolling; loading state at startup; closing the window quits
-- [ ] Notes and commit. **Stop for review.**
+- [x] Main process: IPC handlers wrapping the protocol module and library; typed preload API
+- [x] Tailwind + shadcn/ui setup; theme from `nativeTheme` with a manual override (dark first)
+- [x] Top bar: status (connected / not found / controller off / Connect running / unsupported model with VID/PID), firmware, Refresh; refresh on window focus
+- [x] Slot cards (count from the driver): matched profile or "Unsaved / modified", key-cap remap summary, active marker, Save as… / Load profile…
+- [x] Library panel: list, rename, duplicate, delete, import/export, Open library folder, **choose library folder** (e.g. Google Drive; uses `src/library/settings.ts`)
+- [x] Assign by drag (dnd-kit) or click-then-click
+- [x] Load flow: old → new preview, confirm, progress, read-back verify, result; "Restore previous" from the newest backup
+- [x] Device actions disabled (stale data shown) while GameSir Connect is running
+- [x] Fits ~1000×700 without scrolling; loading state at startup; closing the window quits
+- [x] Notes and commit. **Stop for review.**
+
+**Notes for future sessions (step 4, 2026-12-13):**
+- Layout: `src/shared/api.ts` is the IPC contract (one `gscca:invoke` channel with a method allowlist and a sender check, plus `gscca:state` / `gscca:progress` events). `src/main/service.ts` (AppService) owns all state and serializes device work through `exclusive()`. The renderer only renders `AppState`.
+- shadcn-style components are hand-written on Radix in `src/renderer/src/components/ui/` (no shadcn CLI). Tailwind v4 tokens live in `index.css`.
+- Slot reads are cached: a full read runs on startup, on Refresh and after writes, and on window focus only if the last read is over 60 s old. Focus otherwise re-enumerates only.
+- Dev screenshot hook in `src/main/index.ts`: `GSCCA_SCREENSHOT=<png>` (optional `GSCCA_SCREENSHOT_DELAY` ms, `GSCCA_THEME=dark|light`) captures the window and quits. For driving the UI, launch with `--remote-debugging-port=9333` and send CDP `Input.dispatchMouseEvent` (real mouse events; Radix menus need pointerdown).
+- Verified on hardware through the UI: click-to-assign "Slot 2 test" → slot 4 (2 bytes, backup written, verified), "Restore previous" from the slot menu (verified), and a drag-and-drop of "Slot 4 test" onto slot 4 (no-op plan, nothing written). Connect running → banner, empty / stale slots, drag disabled. Slot 4 is back to its original contents.
+- Not done: loading the Shift layer (opt-in). Profiles store the Shift block, but the guard still refuses idx 5 writes; the library shows a "Shift" badge with a "not supported yet" tooltip. It needs a decision before being built.
+- The renderer bundle is ~1.1 MB (not split); that's fine for a local app.
+
 
 ## Step 5: Polish and packaging
 
