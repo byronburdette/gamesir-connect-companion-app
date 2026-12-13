@@ -1,4 +1,4 @@
-# GameSir Profile Manager
+# GameSir Connect Companion App (gamesirconnectcompanionapp)
 
 Windows Electron app + CLI for saving and loading GameSir controller profile slots (Cyclone 2 first).
 
@@ -10,7 +10,7 @@ Windows Electron app + CLI for saving and loading GameSir controller profile slo
 
 - Electron + electron-vite + React + TypeScript; Tailwind + shadcn/ui; dnd-kit; electron-builder (NSIS).
 - `node-hid` (prebuilt binary only: no MSVC on this machine).
-- CLI runs on Electron's Node (`ELECTRON_RUN_AS_NODE=1`, via `gspm.cmd`), never system Node.
+- CLI runs on Electron's Node (`ELECTRON_RUN_AS_NODE=1`, via `gscca.cmd`), never system Node.
 
 ## Conventions
 

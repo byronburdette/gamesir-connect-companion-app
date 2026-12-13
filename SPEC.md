@@ -1,4 +1,9 @@
-# Project: GameSir Profile Manager (Electron app, Cyclone 2 first)
+# Project: GameSir Connect Companion App (Electron app, Cyclone 2 first)
+
+## Name
+
+- Product name: **GameSir Connect Companion App**. Package, folder and repo name: `gamesirconnectcompanionapp`. CLI command: `gscca`.
+- It is an unofficial tool, not affiliated with GameSir; the README and About dialog say so.
 
 ## Goal
 
@@ -11,7 +16,7 @@ Build a Windows desktop app for managing the onboard profile slots of GameSir co
 - **Renderer (React UI):** talks to the main process only through a small, typed IPC API exposed by a preload script (`contextIsolation: true`, `nodeIntegration: false`). No HTTP server and no open ports.
 - **Protocol module:** keep all controller communication in one standalone module that has no Electron dependency, so the app and the CLI can both use it. It includes a **read-only decoder** (raw bytes → remaps with internal codes) used for remap summaries and for verification. There is **no encoder**: the app only ever writes back raw bytes it has previously read and saved.
 - **Library:** `profiles/<file>.json` under the app's user-data directory (with an "Open library folder" button), one file per profile, with the display name, game name, notes, origin metadata and the raw block data. File names are a sanitized form of the display name (Windows-illegal characters `<>:"/\|?*` replaced, collisions de-duplicated). The display name stored inside the JSON is the source of truth.
-- **CLI:** a small CLI on the same protocol module (`list`, `save <slot> <name>`, `load <name> <slot>`, `diff <name> <slot>`, with `--dry-run` on every write command; `save` onto an existing name requires `--force`), for testing and as a fallback. The CLI runs on **Electron's own Node** (`ELECTRON_RUN_AS_NODE=1`, wrapped in a `gspm.cmd`), not on the system Node, so there is only one runtime and one `node-hid` binary to worry about.
+- **CLI:** a small CLI on the same protocol module (`list`, `save <slot> <name>`, `load <name> <slot>`, `diff <name> <slot>`, with `--dry-run` on every write command; `save` onto an existing name requires `--force`), for testing and as a fallback. The CLI runs on **Electron's own Node** (`ELECTRON_RUN_AS_NODE=1`, wrapped in a `gscca.cmd`), not on the system Node, so there is only one runtime and one `node-hid` binary to worry about.
 - **Repository:** git, initialized in the project folder. The extracted copy of GameSir Connect's `app.asar` lives **outside** the repo (`d:\webapps\gamesir-re\`), since it is GameSir's code. `.gitignore` excludes backups, raw dumps and profile library test data.
 
 ## Multi-model design

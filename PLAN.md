@@ -34,7 +34,7 @@ Requirements live in SPEC.md. This file tracks progress. Stop after each numbere
 ## Step 2: Read path (protocol module + CLI)
 
 - [ ] Project skeleton: electron-vite + React + TypeScript scaffold; `node-hid` prebuilt binary confirmed to load under `ELECTRON_RUN_AS_NODE=1`
-- [ ] `gspm.cmd` wrapper running the CLI on Electron's Node
+- [ ] `gscca.cmd` wrapper running the CLI on Electron's Node
 - [ ] `src/protocol/`: driver interface (`detect`, `listBlocks`, `getInfo`, `getActiveSlot`, `readBlock`, `writeRange`, `decode`, `slotCount`, `buttonNames`, `capabilities`, `tested`) and a driver registry. No Electron imports.
 - [ ] HID transport helper: open → operate → close for every operation; never held open
 - [ ] GameSir Connect process check. While it's running, no device opens (enumeration only).
