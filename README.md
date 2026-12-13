@@ -46,7 +46,7 @@ Writing to a controller is the risky part, so the app is deliberately cautious:
 
 ## Command line (`gscca`)
 
-Everything the app does is also available from a terminal. In an installed copy, `gscca.cmd` is in the install folder (usually `%LOCALAPPDATA%\Programs\GameSir Connect Companion App`); add that folder to your `PATH` to run it from anywhere.
+Everything the app does is also available from a terminal. In an installed copy, `gscca.cmd` is in the install folder (usually `%LOCALAPPDATA%\Programs\GameSir Connect Companion`); add that folder to your `PATH` to run it from anywhere.
 
 ```text
 gscca list                         controller status, each slot's remaps, matching profiles
