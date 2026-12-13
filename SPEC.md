@@ -63,7 +63,7 @@ GameSir Connect also supports the Tarantula Pro, Super Nova / Nova Pro, Tegenari
 
 ## Updates
 
-Installed copies update themselves from the GitHub releases (`electron-updater`, decided 2026-12-13): check on launch and every 6 hours, download in the background, then offer **Restart to update** in the top bar (and in Settings, with the version and "Check for updates"). An ignored update installs when the app quits. Restarting goes through the operation queue, so it never cuts a controller write short. Development runs never update. Updates aren't code-signed; electron-updater checks each download against the SHA-512 in the release's `latest.yml`. Each release must therefore upload `latest.yml` and the `.blockmap` alongside the installer.
+Installed copies update themselves from the GitHub releases (`electron-updater`, decided 2026-12-13): check on launch only (decided 2026-12-13: no periodic re-check while open), plus a manual "Check for updates" in Settings; download in the background, then offer **Restart to update** in the top bar (and in Settings, with the version and "Check for updates"). An ignored update installs when the app quits. Restarting goes through the operation queue, so it never cuts a controller write short. Development runs never update. Updates aren't code-signed; electron-updater checks each download against the SHA-512 in the release's `latest.yml`. Each release must therefore upload `latest.yml` and the `.blockmap` alongside the installer.
 
 ## Shift layers
 

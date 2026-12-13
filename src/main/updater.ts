@@ -1,12 +1,10 @@
 // Self-update from GitHub releases (electron-updater). Installed copies only: a dev run never updates.
-// Flow: check on launch (and every few hours while open) → download in the background → the UI offers
+// Flow: check on launch (and when the user asks, from Settings) → download in the background → the UI offers
 // "Restart to update"; if ignored, the update installs when the app quits.
 
 import { app } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import type { UpdateView } from '../shared/api'
-
-const RECHECK_MS = 6 * 60 * 60 * 1000
 
 export interface Updater {
   check(): Promise<void>
@@ -47,7 +45,6 @@ export function startUpdater(onChange: (u: UpdateView) => void): Updater | undef
     await autoUpdater.checkForUpdates().catch(() => undefined) // reported through the 'error' event
   }
   void check()
-  setInterval(() => void check(), RECHECK_MS)
 
   return {
     check,
