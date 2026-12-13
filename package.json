@@ -1,0 +1,33 @@
+{
+  "name": "gamesirconnectcompanionapp",
+  "productName": "GameSir Connect Companion App",
+  "version": "0.1.0",
+  "description": "Unofficial companion app for saving and loading GameSir controller profile slots. Not affiliated with GameSir.",
+  "private": true,
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "npm run build:cli && electron-vite build",
+    "build:cli": "esbuild src/cli/index.ts --bundle --platform=node --target=node22 --format=cjs --external:node-hid --outfile=out/cli/index.js",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run build:test && gscca.cmd selftest",
+    "build:test": "npm run build:cli"
+  },
+  "dependencies": {
+    "node-hid": "^3.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-vite": "^6.0.0",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

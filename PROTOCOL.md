@@ -19,8 +19,10 @@ Code references are to the pretty-printed bundle `d:\webapps\gamesir-re\pretty\m
 | Wireless (dongle) | 0x3537 | 0x102A | other dongle firmware |
 | Wired | 0x3537 | **0x1053** | "C2 ADC" variant; seen in your logs |
 | Wired | 0x3537 | 0x101D | original C2 |
+| Dongle, **controller off/asleep** | 0x3537 | **0x0575** | single interface, `0xFFF0` on Col03, bcdDevice = dongle fw (0x0121 → 1.2.1). Not in Connect's table; nothing to read. |
 
 - Open the HID collection with **usage page `0xFFF0`** (vendor-defined). On Windows that is `...&MI_01&Col04#...`, the same for wired and dongle.
+- **The dongle changes USB identity with the controller's state.** Connect's log shows `3537/0575` ("USB Input Device") ↔ `3537/100B` ("USB Composite Device") re-enumerations that line up with the controller waking and sleeping (e.g. 10:05 → 0575 after about 10 min idle, back to 100B at 11:49), not with Connect starting. So "dongle present, controller off" is detected **by enumeration alone**.
 - Match on VID + PID + `usagePage === 0xFFF0`. Do **not** match on the `Col04` path text.
 - **Wired support should come almost for free:** same proxy, same usage page, same packets.
 - GameSir Connect is a single-instance Electron app that **quits when its window closes** (no tray icon). The process to check for is `GameSir Connect.exe`.
@@ -146,7 +148,7 @@ The complete table (`ko` / `To`, main.js:12541–13092) and display names (`Bv`,
 
 ## 10. Open questions, settled on hardware in steps 2–3
 
-1. What does reading look like when the dongle is plugged in but the controller is off: a timeout, or an error reply? This defines the "controller off / not paired" state.
+1. ~~What does reading look like when the controller is off?~~ **Answered:** the dongle re-enumerates as PID 0x0575, so nothing is opened at all (§2). Still to see on hardware: what happens if the controller goes to sleep *during* a read (expected: a TIMEOUT error).
 2. Is the heartbeat needed for short sessions? Plan: send one on open, as Connect does.
 3. Do writes persist across a power cycle with no commit command? (step 3)
 4. Firmware version reply: confirm the byte positions (4–8, 12–16) on a real reply.

@@ -34,18 +34,26 @@ Requirements live in SPEC.md. This file tracks progress. Stop after each numbere
 
 ## Step 2: Read path (protocol module + CLI)
 
-- [ ] Project skeleton: electron-vite + React + TypeScript scaffold; `node-hid` prebuilt binary confirmed to load under `ELECTRON_RUN_AS_NODE=1`
-- [ ] `gscca.cmd` wrapper running the CLI on Electron's Node
-- [ ] `src/protocol/`: driver interface (`detect`, `listBlocks`, `getInfo`, `getActiveSlot`, `readBlock`, `writeRange`, `decode`, `slotCount`, `buttonNames`, `capabilities`, `tested`) and a driver registry. No Electron imports.
-- [ ] HID transport helper: open → operate → close for every operation; never held open
-- [ ] GameSir Connect process check. While it's running, no device opens (enumeration only).
-- [ ] Cyclone 2 driver, read side: `detect`, `listBlocks`, `getInfo`, `getActiveSlot`, `readBlock`, `decode`
-- [ ] Profile file format (display name, game, notes, origin: model/firmware/driver/format version, raw block data) and library I/O with file-name sanitizing
-- [ ] CLI `list` (device status, firmware, active slot, per-slot remap summary and library match) and `save <slot> <name>` (`--force` to overwrite)
-- [ ] Hardware test (Connect closed): save all 4 slots
+- [x] Project skeleton: electron-vite + React + TypeScript scaffold; `node-hid` prebuilt binary confirmed to load under `ELECTRON_RUN_AS_NODE=1`
+- [x] `gscca.cmd` wrapper running the CLI on Electron's Node
+- [x] `src/protocol/`: driver interface (`detect`, `listBlocks`, `getInfo`, `getActiveSlot`, `readBlock`, `writeRange`, `decode`, `slotCount`, `buttonNames`, `capabilities`, `tested`) and a driver registry. No Electron imports.
+- [x] HID transport helper: open → operate → close for every operation; never held open
+- [x] GameSir Connect process check. While it's running, no device opens (enumeration only).
+- [x] Cyclone 2 driver, read side: `detect`, `listBlocks`, `getInfo`, `getActiveSlot`, `readBlock`, `decode`
+- [x] Profile file format (display name, game, notes, origin: model/firmware/driver/format version, raw block data) and library I/O with file-name sanitizing
+- [x] CLI `list` (device status, firmware, active slot, per-slot remap summary and library match) and `save <slot> <name>` (`--force` to overwrite)
+- [x] Offline `gscca selftest` (guard, detection, file names, decoder on Connect's logged blocks, hash mask)
+- [ ] Hardware test (Connect closed): `gscca list`, `gscca dump`, save all 4 slots
 - [ ] Verify against GameSir Connect after it re-reads: decoded fields vs `vuex.json` `_RawProfile` / `KeyProfiles`, and raw bytes vs the `[debug] ReadProfileComplete` lines in `main.log` (full blocks). `vuex.json` is read while Connect is open. A small `verify` script does both.
 - [ ] Settle the open hardware questions (PROTOCOL.md §10): controller-off behaviour, heartbeat, firmware reply bytes
 - [ ] Notes and commit. **Stop for review.**
+
+### Notes for future sessions (step 2)
+
+- Setup after `npm install`: run `npx install-electron` (npm's install-script policy skips Electron's binary download). The node-hid N-API prebuild loads under Electron's Node (24.x).
+- Build the CLI with `npm run build:cli` and run it via `gscca.cmd`. `GSCCA_HOME` overrides the data folder (default `%APPDATA%\gamesirconnectcompanionapp`).
+- Dongle PID 0x0575 = controller off or asleep (enumeration only); 0x100B = config interface available.
+- `gscca verify` reads only files (main.log, vuex.json, latest dump), so it's safe while Connect is open.
 
 ## Step 3: Write path (CLI), carefully
 

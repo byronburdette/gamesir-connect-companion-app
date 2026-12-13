@@ -1,0 +1,450 @@
+// gscca: command-line tool on the protocol module. Runs on Electron's Node via gscca.cmd.
+// Step 2 (read path): list, save, dump, verify, selftest. Writing arrives in step 3.
+
+import { promises as fs } from 'node:fs'
+import { join } from 'node:path'
+import { decodeRaw, SLOT_SIZE } from '../protocol/drivers/cyclone2/decode'
+import { cyclone2 } from '../protocol/drivers/cyclone2'
+import { scan, withController, type FoundController } from '../protocol/session'
+import type { DecodedBlock, Driver, Remap } from '../protocol/types'
+import { ProtocolError } from '../protocol/types'
+import type { PacketLog } from '../protocol/hid-transport'
+import { listProfiles, saveProfile, sanitizeFileName, writeJson } from '../library/library'
+import { appDataDir, dumpsDir, profilesDir } from '../library/paths'
+import {
+  PROFILE_FORMAT,
+  PROFILE_FORMAT_VERSION,
+  differsOnlyInMask,
+  fromHex,
+  slotHash,
+  toHex,
+  type ProfileFile
+} from '../library/profile'
+
+// ---------- argument parsing ----------
+
+interface Args {
+  cmd: string
+  positional: string[]
+  flags: Record<string, string | true>
+}
+
+function parseArgs(argv: string[]): Args {
+  const positional: string[] = []
+  const flags: Record<string, string | true> = {}
+  const valued = new Set(['game', 'notes', 'library', 'dump', 'log', 'vuex'])
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a.startsWith('--')) {
+      const key = a.slice(2)
+      if (valued.has(key)) {
+        if (i + 1 >= argv.length) usage(`--${key} needs a value`)
+        flags[key] = argv[++i]
+      } else flags[key] = true
+    } else positional.push(a)
+  }
+  return { cmd: positional.shift() ?? 'help', positional, flags }
+}
+
+function usage(error?: string): never {
+  if (error) console.error(`Error: ${error}\n`)
+  console.log(`GameSir Connect Companion App CLI (unofficial; not affiliated with GameSir)
+
+Usage: gscca <command> [options]
+
+  list                      Controller status, firmware, active slot, and each slot's
+                            remaps and matching library profile
+  save <slot> <name>        Save slot 1-4 to the library as <name>
+       [--game G] [--notes N] [--force]   (--force replaces a profile with the same name)
+  dump                      Read every block (slots, Shift, Light) into a dump file
+  verify [--dump FILE]      Compare the latest dump with GameSir Connect's main.log
+                            and vuex.json (run with GameSir Connect open; files only)
+  selftest                  Offline checks (decoder, hashing, file names); no hardware
+
+Options: --library DIR (profile folder), --json, --debug (print HID packets)
+Data folder: ${appDataDir()} (override with GSCCA_HOME)
+Writing to the controller is not available yet (PLAN.md step 3).`)
+  process.exit(error ? 2 : 0)
+}
+
+// ---------- formatting ----------
+
+function formatRemap(driver: Driver, r: Remap): string {
+  const n = (c: string) => driver.buttonNames[c] ?? c
+  let s = r.disabled ? `[${n(r.from)}] disabled` : r.to.length ? `[${n(r.from)}]→${r.to.map((c) => `[${n(c)}]`).join('+')}` : `[${n(r.from)}]`
+  const extras = [r.turbo && 'turbo', r.toggle && 'toggle', r.macroSteps && `macro ${r.macroSteps} steps`].filter(Boolean)
+  if (extras.length) s += ` (${extras.join(', ')})`
+  return s
+}
+
+function summary(driver: Driver, d: DecodedBlock): string {
+  const parts = d.remaps.map((r) => formatRemap(driver, r))
+  return parts.length ? parts.join(', ') : 'no remaps'
+}
+
+const fmtVidPid = (v: number, p: number) => `${v.toString(16).padStart(4, '0').toUpperCase()}:${p.toString(16).padStart(4, '0').toUpperCase()}`
+
+// ---------- device helpers ----------
+
+async function requireController(): Promise<FoundController> {
+  const s = await scan()
+  if (s.connectRunning === 'yes') throw new ProtocolError('GameSir Connect is running. Close it to continue.', 'CONNECT_RUNNING')
+  const ready = s.controllers.find((c) => c.detection.state === 'ready')
+  if (ready) return ready
+  if (s.controllers.length) throw new ProtocolError('The dongle is plugged in but the controller is off, asleep or not paired. Switch it on.', 'ASLEEP')
+  if (s.unsupported.length)
+    throw new ProtocolError(`Unsupported model: ${s.unsupported.map((u) => `${u.product ?? '?'} (${fmtVidPid(u.vendorId, u.productId)})`).join(', ')}`, 'UNSUPPORTED')
+  throw new ProtocolError('No supported controller or dongle found.', 'NOT_FOUND')
+}
+
+function packetLogger(flags: Args['flags']): PacketLog | undefined {
+  if (!flags.debug) return undefined
+  return (dir, bytes) => {
+    const arr = Array.from(bytes)
+    let end = arr.length
+    while (end > 8 && arr[end - 1] === 0) end--
+    console.error(`  ${dir === 'out' ? '>>' : dir === 'in' ? '<<' : '..'} ${arr.slice(0, end).map((x) => x.toString(16).padStart(2, '0')).join(' ')}`)
+  }
+}
+
+// ---------- commands ----------
+
+async function cmdList(a: Args): Promise<void> {
+  const s = await scan()
+  const json: Record<string, unknown> = { connectRunning: s.connectRunning, unsupported: s.unsupported }
+  const say = (line: string) => !a.flags.json && console.log(line)
+
+  if (s.connectRunning === 'yes') say('⚠ GameSir Connect is running: the controller will not be opened. Close it to continue.')
+  if (s.connectRunning === 'unknown') say("⚠ Couldn't check whether GameSir Connect is running; the controller will not be opened.")
+  for (const u of s.unsupported) say(`Unsupported model: ${u.product ?? 'unknown'} (${fmtVidPid(u.vendorId, u.productId)})`)
+
+  const found = s.controllers.find((c) => c.detection.state === 'ready') ?? s.controllers[0]
+  if (!found) {
+    say(s.unsupported.length ? '' : 'No supported controller or dongle found.')
+    json.status = 'not_found'
+    if (a.flags.json) console.log(JSON.stringify(json, null, 2))
+    return
+  }
+  const { driver, detection } = found
+  const d = detection.device
+  json.model = driver.id
+  json.connection = detection.connection
+  json.vidpid = fmtVidPid(d.vendorId, d.productId)
+  if (detection.state === 'asleep') {
+    say(`${driver.name}: dongle plugged in (${json.vidpid}, dongle firmware ${detection.enumeratedFirmware}), controller off / asleep / not paired.`)
+    json.status = 'asleep'
+    json.dongleFirmware = detection.enumeratedFirmware
+    if (a.flags.json) console.log(JSON.stringify(json, null, 2))
+    return
+  }
+  if (s.connectRunning !== 'no') {
+    say(`${driver.name}: connected via ${detection.connection} (${json.vidpid}).`)
+    json.status = 'connect_running'
+    if (a.flags.json) console.log(JSON.stringify(json, null, 2))
+    return
+  }
+
+  const lib = await listProfiles(libraryDir(a))
+  const result = await withController(found, async (t) => {
+    const info = await driver.getInfo(t)
+    const active = await driver.getActiveSlot(t)
+    const slots: { id: string; bytes: Uint8Array }[] = []
+    for (const b of driver.listBlocks().filter((b) => b.kind === 'slot')) slots.push({ id: b.id, bytes: await driver.readBlock(t, b.id) })
+    return { info, active, slots }
+  }, packetLogger(a.flags))
+
+  say(`${driver.name}: connected via ${detection.connection} (${json.vidpid}). Firmware ${result.info.firmware}${result.info.dongleFirmware ? `, dongle ${result.info.dongleFirmware}` : ''}.`)
+  say(`Active slot: ${result.active === 5 ? 'Shift layer' : result.active}`)
+  json.status = 'ready'
+  json.firmware = result.info.firmware
+  json.dongleFirmware = result.info.dongleFirmware
+  json.activeSlot = result.active
+  const slotsJson: unknown[] = []
+  for (const { id, bytes } of result.slots) {
+    const dec = driver.decode(id, bytes)
+    const hash = slotHash(driver, bytes)
+    const match = lib.entries.find((e) => e.profile.origin.model === driver.id && slotHash(driver, fromHex(e.profile.blocks.slot)) === hash)
+    let label = 'Unsaved / modified'
+    if (match) {
+      const exact = toHex(bytes) === match.profile.blocks.slot
+      const vib = !exact && differsOnlyInMask(bytes, fromHex(match.profile.blocks.slot), driver.hashMask('slot'))
+      label = `"${match.profile.name}"${vib ? ' (vibration differs)' : ''}`
+    }
+    say(`\n  Slot ${id}${String(result.active) === id ? ' ★ active' : ''}: ${label}`)
+    say(`    ${summary(driver, dec)}`)
+    for (const n of dec.notes) say(`    · ${n}`)
+    slotsJson.push({ slot: id, active: String(result.active) === id, match: match?.profile.name ?? null, remaps: dec.remaps, notes: dec.notes, hash })
+  }
+  json.slots = slotsJson
+  if (lib.errors.length) say(`\n(${lib.errors.length} library file(s) could not be read: ${lib.errors.map((e) => e.file).join(', ')})`)
+  if (a.flags.json) console.log(JSON.stringify(json, null, 2))
+}
+
+function libraryDir(a: Args): string {
+  return typeof a.flags.library === 'string' ? a.flags.library : profilesDir()
+}
+
+async function cmdSave(a: Args): Promise<void> {
+  const [slot, ...nameParts] = a.positional
+  const name = nameParts.join(' ').trim()
+  if (!slot || !name) usage('save needs <slot> <name>')
+  const found = await requireController()
+  const { driver } = found
+  const b = driver.listBlocks().find((x) => x.kind === 'slot' && x.id === slot)
+  if (!b) usage(`slot must be 1-${driver.slotCount}`)
+
+  const read = await withController(found, async (t) => {
+    const info = await driver.getInfo(t)
+    const bytes = await driver.readBlock(t, b.id)
+    const dec = driver.decode(b.id, bytes)
+    const shift = dec.usesShift ? await driver.readBlock(t, 'shift') : undefined
+    return { info, bytes, dec, shift }
+  }, packetLogger(a.flags))
+
+  const now = new Date().toISOString()
+  const profile: ProfileFile = {
+    format: PROFILE_FORMAT,
+    formatVersion: PROFILE_FORMAT_VERSION,
+    name,
+    game: typeof a.flags.game === 'string' ? a.flags.game : '',
+    notes: typeof a.flags.notes === 'string' ? a.flags.notes : '',
+    createdAt: now,
+    updatedAt: now,
+    origin: { model: driver.id, driverVersion: driver.driverVersion, firmware: read.info.firmware, dongleFirmware: read.info.dongleFirmware, sourceBlock: b.id },
+    blocks: { slot: toHex(read.bytes), ...(read.shift ? { shift: toHex(read.shift) } : {}) },
+    identityHash: slotHash(driver, read.bytes)
+  }
+  const saved = await saveProfile(libraryDir(a), profile, { force: !!a.flags.force })
+  console.log(`Saved slot ${b.id} as "${name}" → ${saved.file}`)
+  console.log(`  ${summary(driver, read.dec)}`)
+  if (read.shift) console.log('  This slot uses the Shift layer; the Shift block was stored with it.')
+}
+
+async function cmdDump(a: Args): Promise<void> {
+  const found = await requireController()
+  const { driver } = found
+  const data = await withController(found, async (t) => {
+    const info = await driver.getInfo(t)
+    const activeSlot = await driver.getActiveSlot(t)
+    const blocks: Record<string, string> = {}
+    for (const b of driver.listBlocks()) {
+      blocks[b.id] = toHex(await driver.readBlock(t, b.id))
+      if (!a.flags.json) console.log(`  read ${b.label} (${b.size} bytes)`)
+    }
+    return { info, activeSlot, blocks }
+  }, packetLogger(a.flags))
+  const createdAt = new Date().toISOString()
+  const file = join(dumpsDir(), `dump-${createdAt.replace(/[:.]/g, '-')}.json`)
+  await fs.mkdir(dumpsDir(), { recursive: true })
+  await writeJson(file, { createdAt, model: driver.id, vidpid: fmtVidPid(found.detection.device.vendorId, found.detection.device.productId), ...data })
+  console.log(`Dump written: ${file}`)
+}
+
+// ---------- verify (files only; safe while GameSir Connect is running) ----------
+
+interface Dump {
+  createdAt: string
+  model: string
+  blocks: Record<string, string>
+}
+
+async function latestDump(a: Args): Promise<{ file: string; dump: Dump }> {
+  if (typeof a.flags.dump === 'string') return { file: a.flags.dump, dump: JSON.parse(await fs.readFile(a.flags.dump, 'utf8')) }
+  const files = (await fs.readdir(dumpsDir()).catch(() => [] as string[])).filter((f) => /^dump-.*\.json$/.test(f)).sort()
+  if (!files.length) throw new Error(`No dump found in ${dumpsDir()}. Run "gscca dump" first (with GameSir Connect closed).`)
+  const file = join(dumpsDir(), files[files.length - 1])
+  return { file, dump: JSON.parse(await fs.readFile(file, 'utf8')) }
+}
+
+/** Parse "[YYYY-MM-DD HH:MM:SS.mmm]" (local time) from a log line. */
+function logTime(line: string): number | undefined {
+  const m = /^\[(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)\.(\d{3})\]/.exec(line)
+  if (!m) return undefined
+  const [y, mo, d, h, mi, s, ms] = m.slice(1).map(Number)
+  return new Date(y, mo - 1, d, h, mi, s, ms).getTime()
+}
+
+/**
+ * Full blocks GameSir Connect read after `since`, keyed by our block id. Uses the "[debug]
+ * ReadProfileComplete <hex>" lines (complete and correct); the preceding "[Recv]" line is only used
+ * for its block index, whose low digits survive Connect's logging bug (PROTOCOL.md §8).
+ */
+function blocksFromLog(log: string, since: number): Map<string, { time: number; bytes: Uint8Array }> {
+  const out = new Map<string, { time: number; bytes: Uint8Array }>()
+  const idToken: Record<string, string> = { '1': '1', '2': '2', '3': '3', '4': '4', '5': 'shift', '20': 'light' }
+  let pending: string | undefined
+  for (const line of log.split(/\r?\n/)) {
+    const recv = /\[Recv\] ReadProfileComplete ([0-9,]+)/.exec(line)
+    if (recv) {
+      pending = idToken[recv[1].split(',')[2]]
+      continue
+    }
+    const full = /\[debug\] ReadProfileComplete ([0-9a-f,]+)\s*$/.exec(line)
+    if (full && pending) {
+      const t = logTime(line)
+      if (t !== undefined && t >= since) out.set(pending, { time: t, bytes: new Uint8Array(full[1].split(',').map((x) => parseInt(x, 16))) })
+      pending = undefined
+    }
+  }
+  return out
+}
+
+function diffPaths(a: unknown, b: unknown, path = '', out: string[] = []): string[] {
+  if (out.length >= 12) return out
+  if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) {
+    if (a !== b) out.push(`${path || '(root)'}: ours=${JSON.stringify(a)} connect=${JSON.stringify(b)}`)
+    return out
+  }
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+  for (const k of keys) diffPaths((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], path ? `${path}.${k}` : k, out)
+  return out
+}
+
+async function cmdVerify(a: Args): Promise<void> {
+  const { file, dump } = await latestDump(a)
+  const since = new Date(dump.createdAt).getTime()
+  const appData = process.env.APPDATA ?? ''
+  const logFile = typeof a.flags.log === 'string' ? a.flags.log : join(appData, 'gamesir_connect', 'logs', 'main.log')
+  const vuexFile = typeof a.flags.vuex === 'string' ? a.flags.vuex : join(appData, 'gamesir_connect', 'vuex.json')
+  console.log(`Dump: ${file} (${dump.createdAt})`)
+  let failures = 0
+  const ok = (m: string) => console.log(`  ✔ ${m}`)
+  const bad = (m: string) => {
+    failures++
+    console.log(`  ✘ ${m}`)
+  }
+
+  console.log(`\n1) Raw bytes vs main.log (full blocks GameSir Connect read after the dump)`)
+  const logged = blocksFromLog(await fs.readFile(logFile, 'utf8'), since)
+  if (!logged.size) bad('main.log has no block reads after the dump. Open GameSir Connect with the controller on, then run verify again.')
+  for (const [id, hex] of Object.entries(dump.blocks)) {
+    const l = logged.get(id)
+    if (!l) {
+      bad(`block ${id}: not read by GameSir Connect since the dump`)
+      continue
+    }
+    const ours = fromHex(hex)
+    const diff: number[] = []
+    for (let i = 0; i < Math.max(ours.length, l.bytes.length); i++) if (ours[i] !== l.bytes[i]) diff.push(i)
+    if (!diff.length) ok(`block ${id}: ${ours.length} bytes identical`)
+    else bad(`block ${id}: ${diff.length} byte(s) differ (lengths ${ours.length}/${l.bytes.length}; first at 0x${diff[0].toString(16)})`)
+  }
+
+  console.log(`\n2) Decoded fields vs vuex.json _RawProfile`)
+  const vuex = JSON.parse(await fs.readFile(vuexFile, 'utf8'))
+  const devices: Record<string, unknown>[] = vuex?.state?.AppModel?.Devices ?? []
+  const dev = devices.find((d) => d && typeof d === 'object' && 'profile1' in d)
+  if (!dev) bad('vuex.json has no connected device. GameSir Connect must be open with the controller on.')
+  else {
+    const keyFor: Record<string, string> = { '1': 'profile1', '2': 'profile2', '3': 'profile3', '4': 'profile4', shift: 'profileShift' }
+    for (const [id, key] of Object.entries(keyFor)) {
+      const hex = dump.blocks[id]
+      const theirs = (dev[key] as { _RawProfile?: unknown } | undefined)?._RawProfile
+      if (!hex || !theirs) {
+        bad(`${key}: missing in ${hex ? 'vuex.json' : 'dump'}`)
+        continue
+      }
+      const diffs = diffPaths(decodeRaw(fromHex(hex, SLOT_SIZE)), theirs)
+      if (!diffs.length) ok(`${key}: all fields identical`)
+      else bad(`${key}: fields differ:\n      ${diffs.join('\n      ')}`)
+    }
+  }
+  console.log(failures ? `\n${failures} check(s) failed.` : '\nAll checks passed.')
+  if (failures) process.exitCode = 1
+}
+
+// ---------- selftest (offline) ----------
+
+async function cmdSelftest(a: Args): Promise<void> {
+  let failures = 0
+  const check = (cond: boolean, msg: string) => {
+    console.log(`  ${cond ? '✔' : '✘'} ${msg}`)
+    if (!cond) failures++
+  }
+  const driver = cyclone2
+
+  console.log('Guard (allowlist + bounds)')
+  const refused = (p: number[]) => {
+    try {
+      driver.guard(p)
+      return false
+    } catch {
+      return true
+    }
+  }
+  check(!refused([0x0f, 0x04, 1, 0, 0, 58]), 'allows reading slot 1, first chunk')
+  check(!refused([0x0f, 0x04, 0x20, 2, 0x44, 55]), 'allows reading the last Light chunk')
+  check(refused([0x0f, 0x04, 1, 2, 0x7e, 43]), 'refuses a read past the end of a slot')
+  check(refused([0x0f, 0x03, 4, 0, 0, 1, 0]), 'refuses WRITE (not enabled until step 3)')
+  check(refused([0x0f, 0x03, 1, 0x03, 0x9e, 6]), 'refuses the device-ID write (0x03 at 0x39E)')
+  check(refused([0x0f, 0xfc]), 'refuses enter-upgrade (0xFC)')
+  check(refused([0x0f, 0x17, 0x55, 0x88]), 'refuses quick update (0x17)')
+  check(refused([0x0f, 0xfd, 1]), 'refuses calibration (0xFD)')
+  check(refused([0x0f, 0x07, 2]), 'refuses switch profile (0x07)')
+
+  console.log('Detection')
+  check(driver.detect({ vendorId: 0x3537, productId: 0x100b, usagePage: 0xfff0, release: 0x121, interface: 1, path: 'x' })?.state === 'ready', 'dongle 0x100B usage 0xFFF0 is ready')
+  check(driver.detect({ vendorId: 0x3537, productId: 0x100b, usagePage: 0x1, release: 0x121, interface: 0 }) === null, 'other collections are ignored')
+  const asleep = driver.detect({ vendorId: 0x3537, productId: 0x0575, usagePage: 0xfff0, release: 0x121, interface: 0 })
+  check(asleep?.state === 'asleep' && asleep.enumeratedFirmware === '1.2.1', 'dongle 0x0575 is "asleep", firmware 1.2.1 from bcdDevice')
+
+  console.log('File names')
+  check(sanitizeFileName('Elden Ring: PvP?') === 'Elden Ring_ PvP_', 'replaces Windows-illegal characters')
+  check(sanitizeFileName('CON') === '_CON', 'avoids reserved device names')
+  check(sanitizeFileName(' . ') === 'profile', 'never produces an empty name')
+
+  const logFile = typeof a.flags.log === 'string' ? a.flags.log : join(process.env.APPDATA ?? '', 'gamesir_connect', 'logs', 'main.log')
+  const log = await fs.readFile(logFile, 'utf8').catch(() => '')
+  console.log(`Decoder on blocks logged by GameSir Connect (${log ? logFile : 'main.log not found, skipped'})`)
+  if (log) {
+    const blocks = blocksFromLog(log, 0)
+    for (const id of ['1', '2', '3', '4', 'shift']) {
+      const b = blocks.get(id)
+      if (!b) continue
+      check(b.bytes.length === SLOT_SIZE, `block ${id}: ${b.bytes.length} bytes`)
+      const dec = driver.decode(id, b.bytes)
+      console.log(`      ${summary(driver, dec)}`)
+    }
+    const s1 = blocks.get('1')
+    if (s1) {
+      const tweaked = new Uint8Array(s1.bytes)
+      tweaked[0x20] ^= 0x7f
+      check(slotHash(driver, tweaked) === slotHash(driver, s1.bytes), 'identity hash ignores vibration bytes 0x20-0x23')
+      check(differsOnlyInMask(tweaked, s1.bytes, driver.hashMask('slot')), '…and reports "vibration differs"')
+      tweaked[0xb3] ^= 0x01
+      check(slotHash(driver, tweaked) !== slotHash(driver, s1.bytes), 'identity hash changes when a remap changes')
+    }
+  }
+  console.log(failures ? `\n${failures} check(s) failed.` : '\nAll checks passed.')
+  if (failures) process.exitCode = 1
+}
+
+// ---------- main ----------
+
+async function main(): Promise<void> {
+  const a = parseArgs(process.argv.slice(2))
+  switch (a.cmd) {
+    case 'list':
+      return cmdList(a)
+    case 'save':
+      return cmdSave(a)
+    case 'dump':
+      return cmdDump(a)
+    case 'verify':
+      return cmdVerify(a)
+    case 'selftest':
+      return cmdSelftest(a)
+    case 'help':
+    case '--help':
+    case '-h':
+      return usage()
+    default:
+      usage(`unknown command "${a.cmd}"`)
+  }
+}
+
+main().catch((e) => {
+  if (e instanceof ProtocolError) console.error(`✘ ${e.message}`)
+  else console.error(`✘ ${(e as Error).stack ?? e}`)
+  process.exitCode = 1
+})
