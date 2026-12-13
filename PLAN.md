@@ -29,6 +29,7 @@ Requirements live in SPEC.md. This file tracks progress. Stop after each numbere
 - The C2 uses plain node-hid from JS (`proxyC2`); the DLLs belong to other models. Report IDs: out `0x0F`, in `0x10`, gamepad noise `0x12`. Usage page `0xFFF0`.
 - Blocks: slots 1–4 and Shift (5) are 680 bytes; Light (0x20) is 635. 58 bytes per chunk. No checksum, no commit command.
 - `main.log` `[debug] ReadProfileComplete` lines hold the full block; `[Recv]` lines are corrupted. `vuex.json` only has devices while Connect runs.
+- User approved (2026-12-13): the identity hash skips vibration bytes `0x20–0x23` (shows a "vibration differs" note); the Shift/Light handling in PROTOCOL.md §7. Next: step 2.
 - Extracted and pretty-printed sources: `d:\webapps\gamesir-re\pretty\main.js`. Line references are in PROTOCOL.md.
 
 ## Step 2: Read path (protocol module + CLI)

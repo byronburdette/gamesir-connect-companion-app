@@ -110,14 +110,14 @@ The complete table (`ko` / `To`, main.js:12541–13092) and display names (`Bv`,
 
 - The block has **no slot index, counter or checksum**, so the same profile in two slots produces identical bytes.
 - ⚠️ **The controller changes slot bytes by itself.** Unsolicited `ProfileChanged` reports in the log show `profileNum 1, offset 0x0020, length 4`: the vibration motor bytes changed by an on-controller hotkey. Your slot 1 has motors at 25 while the others are at 75. Changing vibration on the controller therefore makes a slot "Unsaved / modified".
-- **Proposal:** the identity hash skips `0x020–0x023` (motor strength), and the slot card shows a small "vibration differs" note instead. A load still writes all 680 bytes, motors included.
+- **Decided (approved by the user):** the identity hash skips `0x020–0x023` (motor strength), and the slot card shows a small "vibration differs" note instead. A load still writes all 680 bytes, motors included.
 
 ## 7. Shift and Light: what goes into a saved profile
 
 - **Shift (index 5)** is one global 680-byte layer shared by all slots. A slot uses it only when `shift_en` is set (Fun_Data +9). It's set in none of your 4 slots, though the Shift block does contain keyboard remaps.
 - **Light (index 0x20)** is one global 635-byte block (RGB/animation), unrelated to the slots.
 
-**Decision:**
+**Decision (approved by the user):**
 - Library profiles contain **only the 680-byte slot block**.
 - The Shift block is **stored alongside** in a profile file when that slot has `shift_en = 1`, but loaded only on explicit opt-in, with a warning that it affects every slot. Shift-block writes stay disabled until slot writes are proven.
 - Light is **excluded** (global and cosmetic); it is captured only in full backups.
