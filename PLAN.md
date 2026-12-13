@@ -1,0 +1,72 @@
+# PLAN.md: build checklist
+
+Requirements live in SPEC.md. This file tracks progress. Stop after each numbered step for review. Tick items as they're done and add notes for future sessions under each step.
+
+## Step 0: Project setup (no code)
+
+- [x] `git init`; `.gitignore` covering `node_modules/`, `out/`, `dist/`, backups, raw dumps (`dumps/`, `*.bin`) and profile library test data
+- [x] CLAUDE.md with standing rules (stack, conventions, safety rules, "read SPEC.md / PLAN.md")
+- [x] Initial commit (SPEC.md, PLAN.md, CLAUDE.md, .gitignore)
+
+## Step 1: Reverse engineering, read-only → PROTOCOL.md
+
+- [ ] Extract a copy of `app.asar` to `d:\webapps\gamesir-re\` (outside the repo). Nothing under Program Files is modified.
+- [ ] Find the C2 transport: straight `node-hid` from JS, a native DLL (`sapjoyuniapis_*`) or the local 127.0.0.1 service. **If it's a native DLL or a service, stop and report.**
+- [ ] Device open: VID/PID, interface, usage page/usage, which collection (`MI_01&Col04`), report ID and report size
+- [ ] Read path: command bytes, chunking, block size per block (slots 1–4, Shift, Light), acks, checksum
+- [ ] Write path: `WriteProfile(Index, Offset, Length)` packet layout, maximum chunk size, acks, whether a commit/save command follows
+- [ ] Info commands: firmware version, active slot (`ReadCurrentProfileAck`), connection/paired state (`RefreshProfileAck`)
+- [ ] Block layout → remap decoding (`newProfileBytes`, `_RawProfile` fields, `MappingList` / `CanMappingKeys` codes → display names)
+- [ ] Bytes that would break hash matching (slot index, checksum, counters inside a block)
+- [ ] Commands that must never be sent (DFU, firmware, reset): list their opcodes as a denylist
+- [ ] Which processes GameSir Connect leaves running after its window closes (for the "is it running" check)
+- [ ] Decision: whether saved profiles include Shift and Light, with the reasoning
+- [ ] Model survey: VID/PID, code path or DLL, and whether each model shares the C2 protocol (Tarantula Pro, Super Nova / Nova Pro, Tegenaria Lite, Nova 2 Lite)
+- [ ] Write PROTOCOL.md and commit. **Stop for review.**
+
+## Step 2: Read path (protocol module + CLI)
+
+- [ ] Project skeleton: electron-vite + React + TypeScript scaffold; `node-hid` prebuilt binary confirmed to load under `ELECTRON_RUN_AS_NODE=1`
+- [ ] `gspm.cmd` wrapper running the CLI on Electron's Node
+- [ ] `src/protocol/`: driver interface (`detect`, `listBlocks`, `getInfo`, `getActiveSlot`, `readBlock`, `writeRange`, `decode`, `slotCount`, `buttonNames`, `capabilities`, `tested`) and a driver registry. No Electron imports.
+- [ ] HID transport helper: open → operate → close for every operation; never held open
+- [ ] GameSir Connect process check. While it's running, no device opens (enumeration only).
+- [ ] Cyclone 2 driver, read side: `detect`, `listBlocks`, `getInfo`, `getActiveSlot`, `readBlock`, `decode`
+- [ ] Profile file format (display name, game, notes, origin: model/firmware/driver/format version, raw block data) and library I/O with file-name sanitizing
+- [ ] CLI `list` (device status, firmware, active slot, per-slot remap summary and library match) and `save <slot> <name>` (`--force` to overwrite)
+- [ ] Hardware test (Connect closed): save all 4 slots
+- [ ] Verify against GameSir Connect after it re-reads: decoded fields vs `vuex.json` `_RawProfile` / `KeyProfiles`, and raw bytes vs the `ReadProfileComplete` lines in `main.log` (first 64 bytes). A small `verify` script does both.
+- [ ] Notes and commit. **Stop for review.**
+
+## Step 3: Write path (CLI), carefully
+
+- [ ] Cyclone 2 `writeRange`, sending only the profile-write command. The denylist is enforced in the transport.
+- [ ] Diff engine: saved bytes vs current block → minimal changed ranges
+- [ ] Automatic backup before every write (`backups/slot<N>-<timestamp>.json`)
+- [ ] Read back after writing; byte-for-byte verification
+- [ ] Refuse to load onto a different model; warn when the firmware differs
+- [ ] CLI `diff <name> <slot>`, `load <name> <slot>` with `--dry-run` (prints packets, sends nothing), `restore <slot>` (newest backup)
+- [ ] Dry-run test on slot 4; show output
+- [ ] **Ask before the first real write.** Then do a real load to slot 4, verify, restore, verify.
+- [ ] Notes and commit. **Stop for review.**
+
+## Step 4: Electron app (UI only, no new protocol code)
+
+- [ ] Main process: IPC handlers wrapping the protocol module and library; typed preload API
+- [ ] Tailwind + shadcn/ui setup; theme from `nativeTheme` with a manual override (dark first)
+- [ ] Top bar: status (connected / not found / controller off / Connect running / unsupported model with VID/PID), firmware, Refresh; refresh on window focus
+- [ ] Slot cards (count from the driver): matched profile or "Unsaved / modified", key-cap remap summary, active marker, Save as… / Load profile…
+- [ ] Library panel: list, rename, duplicate, delete, import/export, Open library folder
+- [ ] Assign by drag (dnd-kit) or click-then-click
+- [ ] Load flow: old → new preview, confirm, progress, read-back verify, result; "Restore previous" from the newest backup
+- [ ] Device actions disabled (stale data shown) while GameSir Connect is running
+- [ ] Fits ~1000×700 without scrolling; loading state at startup; closing the window quits
+- [ ] Notes and commit. **Stop for review.**
+
+## Step 5: Polish and packaging
+
+- [ ] Errors: dongle unplugged, controller asleep, write interrupted part-way (offer restore from backup)
+- [ ] Wired USB support, if it's easy
+- [ ] Generic app icon; `electron-builder` NSIS installer (Start menu, desktop shortcut, uninstaller)
+- [ ] README (install, SmartScreen warning for the unsigned installer, CLI usage, safety notes)
+- [ ] Notes and commit. **Stop for review.**

@@ -1,0 +1,24 @@
+# Dependencies and build output
+node_modules/
+out/
+dist/
+release/
+*.log
+
+# Controller data: never commit
+backups/
+dumps/
+*.bin
+profiles/
+test-library/
+
+# Extracted GameSir Connect code belongs outside the repo (d:\webapps\gamesir-re\)
+gamesir-re/
+app-extracted/
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+.claude/settings.local.json
