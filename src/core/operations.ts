@@ -125,7 +125,8 @@ async function plan(t: Transport, driver: Driver, slot: string, src: WriteSource
 }
 
 /** Read the slot and work out what a write would change. Read-only. */
-export function planWrite(found: FoundController, slot: string, src: WriteSource, log?: PacketLog): Promise<WritePlan> {
+export async function planWrite(found: FoundController, slot: string, src: WriteSource, log?: PacketLog): Promise<WritePlan> {
+  checkCompatible(found.driver, slot, src) // refuse before opening the device
   return withController(found, (t) => plan(t, found.driver, slot, src), log)
 }
 
@@ -152,6 +153,7 @@ export async function writeSlot(found: FoundController, slot: string, src: Write
   const { driver } = found
   if (!driver.tested && !opts.allowUntested)
     throw new ProtocolError(`Writing to the ${driver.name} isn't proven on hardware yet; it needs an explicit unlock.`, 'REFUSED')
+  checkCompatible(driver, slot, src) // refuse before opening the device
   return withController(found, async (t) => {
     const p = await plan(t, driver, slot, src)
     if (!p.ranges.length) return { plan: p, written: false }

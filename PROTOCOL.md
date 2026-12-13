@@ -42,7 +42,7 @@ All reports are **64 bytes including the report ID**. node-hid on Windows: `writ
 | `0x04` | out | ReadProfile | `0F 04 idx offHi offLo len` (len ≤ 58) | read |
 | `0x05` | in | ReadProfileAck | `10 05 idx offHi offLo len data[len]` | read |
 | `0x03` | out | WriteProfile | `0F 03 idx offHi offLo len data[len]` (len ≤ 58) | **write (step 3)** |
-| `0x06` | in | Ack | `10 06 00 …`; `10 06 01 …` = busy | write |
+| `0x06` | in | Ack | `10 06 00 …` (seen on hardware); `10 06 01 …` = busy (per Connect's code, not seen yet) | write |
 | `0x09` | out | ReadFirmwareVersion | `0F 09` | info |
 | `0x0A` | in | ReadFirmwareVersionAck | ASCII digits interleaved with zeros: bytes 4–8 = controller fw, 12–16 = dongle fw. Real reply: `10 0a 30 00 33 00 34 00 36 00 30 00 31 00 32 00 31` → 3.4.6 / 1.2.1 | info |
 | `0x0B` | out | ReadCurrentProfile | `0F 0B` | info |
@@ -150,7 +150,7 @@ The complete table (`ko` / `To`, main.js:12541–13092) and display names (`Bv`,
 
 1. ~~What does reading look like when the controller is off?~~ **Answered:** the dongle re-enumerates as PID 0x0575, so nothing is opened at all (§2). Still to see on hardware: what happens if the controller goes to sleep *during* a read (expected: a TIMEOUT error).
 2. Is the heartbeat needed for short sessions? We send one on open, as Connect does, and reads work. Not tested without it, and there's no reason to drop it.
-3. Do writes persist across a power cycle with no commit command? (step 3)
+3. ~~Do writes persist across a power cycle with no commit command?~~ **Yes.** Proven in step 3: write → power off/on → read back identical, and GameSir Connect read the same bytes.
 4. ~~Firmware version reply byte positions~~ **Confirmed** on hardware (§3).
 
 **Step 2 hardware result (2026-12-13):** reads work exactly as documented. Gamepad reports (`0x12`) arrive between replies and are skipped. All 6 blocks matched GameSir Connect's own reads byte for byte, and the decoder matched `vuex.json` field for field.

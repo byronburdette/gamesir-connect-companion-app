@@ -24,7 +24,7 @@ Windows Electron app + CLI for saving and loading GameSir controller profile slo
 - Never send DFU, firmware-update or reset commands. Only the profile read/write/info commands documented in PROTOCOL.md; the transport enforces a command allowlist and write bounds (idx 1–4, offset+len ≤ block size), since the write command at a larger offset sets the device ID.
 - Never open the HID device while GameSir Connect is running (enumeration is fine). Never hold the device open while idle: open → operate → close.
 - Back up a block before every write; read back and verify every byte after.
-- Ask the user before any real write to the controller until step 3 is proven. Slot 4 is the test slot.
+- Writes were proven in step 3 (2026-12-13). During development, test writes go to **slot 4 only**; ask the user before writing any other slot. Real writes need `--yes`.
 - Don't commit backups, dumps, profile library data or GameSir's code.
 
 ## Workflow

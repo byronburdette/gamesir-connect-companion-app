@@ -69,6 +69,7 @@ Usage: gscca <command> [options]
                             reads it back and checks every byte.
   restore <slot> [--yes]    Put back what the last load replaced (newest backup)
   backups [slot]            List backups in the library's backups folder
+  status                    ready / asleep / not_found (enumeration only)
   wait-awake [--timeout S]  Wait until the controller is awake (enumeration only)
   library                   Show where the profile library is stored
   library set <folder> [--copy]   Store profiles in <folder> (e.g. a Google Drive folder);
@@ -397,6 +398,15 @@ async function cmdBackups(a: Args): Promise<void> {
     console.log(`${backup.createdAt}  slot ${backup.slot}  before ${backup.reason === 'load' ? 'loading' : 'restoring'} ${backup.replacedWith}\n    ${file}`)
 }
 
+/** Device status from enumeration only (never opens the controller). */
+async function cmdStatus(a: Args): Promise<void> {
+  const s = await scan()
+  const c = s.controllers.find((x) => x.detection.state === 'ready') ?? s.controllers[0]
+  const status = !c ? (s.unsupported.length ? 'unsupported' : 'not_found') : c.detection.state === 'asleep' ? 'asleep' : 'ready'
+  if (a.flags.json) console.log(JSON.stringify({ status, connectRunning: s.connectRunning }))
+  else console.log(`${status}${s.connectRunning === 'yes' ? ' (GameSir Connect is running)' : ''}`)
+}
+
 async function cmdWaitAwake(a: Args): Promise<void> {
   const timeout = Number(a.flags.timeout ?? 300) * 1000
   const deadline = Date.now() + timeout
@@ -569,6 +579,15 @@ async function cmdSelftest(a: Args): Promise<void> {
   check(rg.length === 2 && rg[0].start === 0xb3 && rg[0].end === 0xb7 && rg[1].start === 0x152, 'diff merges nearby changes and keeps distant ones separate')
   check(diffRanges(cur, cur).length === 0, 'identical blocks → nothing to write')
 
+  console.log('Compatibility')
+  const fakeFound = { driver, detection: { connection: 'dongle' as const, state: 'ready' as const, path: 'none', device: { vendorId: 0, productId: 0, release: 0, interface: 0 } } }
+  const foreign: WriteSource = { label: 'profile "x"', model: 'T3Pro', bytes: new Uint8Array(680) }
+  const short: WriteSource = { label: 'profile "y"', model: 'C2', bytes: new Uint8Array(100) }
+  const rejects = async (f: () => Promise<unknown>) => f().then(() => false, (e) => e instanceof ProtocolError && e.code === 'REFUSED')
+  check(await rejects(() => planWrite(fakeFound, '4', foreign)), 'refuses a profile from another model (before opening anything)')
+  check(await rejects(() => planWrite(fakeFound, '4', short)), 'refuses a block of the wrong size')
+  check(await rejects(() => planWrite(fakeFound, 'shift', { ...short, bytes: new Uint8Array(680) })), 'refuses non-slot targets')
+
   console.log('Detection')
   check(driver.detect({ vendorId: 0x3537, productId: 0x100b, usagePage: 0xfff0, release: 0x121, interface: 1, path: 'x' })?.state === 'ready', 'dongle 0x100B usage 0xFFF0 is ready')
   check(driver.detect({ vendorId: 0x3537, productId: 0x100b, usagePage: 0x1, release: 0x121, interface: 0 }) === null, 'other collections are ignored')
@@ -631,6 +650,8 @@ async function main(): Promise<void> {
       return cmdRestore(a)
     case 'backups':
       return cmdBackups(a)
+    case 'status':
+      return cmdStatus(a)
     case 'wait-awake':
       return cmdWaitAwake(a)
     case 'help':

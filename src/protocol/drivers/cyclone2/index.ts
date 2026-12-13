@@ -108,7 +108,7 @@ export const cyclone2: Driver = {
   id: 'C2',
   name: 'GameSir Cyclone 2',
   driverVersion: '1',
-  tested: false, // becomes true once step 3 proves writes on real hardware
+  tested: true, // writes proven on hardware 2026-12-13 (PLAN.md step 3): write, power-cycle, Connect re-read, restore
   slotCount: 4,
   capabilities: { backButtons: true, gyro: true, shiftLayer: true, lighting: true, macros: true, triggerRemap: true },
   buttonNames: BUTTON_NAMES,

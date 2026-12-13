@@ -58,15 +58,24 @@ Requirements live in SPEC.md. This file tracks progress. Stop after each numbere
 
 ## Step 3: Write path (CLI), carefully
 
-- [ ] Cyclone 2 `writeRange`, sending only the profile-write command. The transport enforces the command allowlist and bounds (`idx` 1–4, `offset+len ≤ 680`, `len ≤ 58`).
-- [ ] Diff engine: saved bytes vs current block → minimal changed ranges
-- [ ] Automatic backup before every write (`<library>/backups/slot<N>-<timestamp>.json`; library unavailable → refuse the write)
-- [ ] Read back after writing; byte-for-byte verification
-- [ ] Refuse to load onto a different model; warn when the firmware differs
-- [ ] CLI `diff <name> <slot>`, `load <name> <slot>` with `--dry-run` (prints packets, sends nothing), `restore <slot>` (newest backup)
-- [ ] Dry-run test on slot 4; show output
-- [ ] **Ask before the first real write.** Then do a real load to slot 4, verify, power-cycle the controller, verify again (persistence), restore, verify.
-- [ ] Notes and commit. **Stop for review.**
+- [x] Cyclone 2 `writeRange`, sending only the profile-write command. The transport enforces the command allowlist and bounds (`idx` 1–4, `offset+len ≤ 680`, `len ≤ 58`).
+- [x] Diff engine: saved bytes vs current block → minimal changed ranges
+- [x] Automatic backup before every write (`<library>/backups/slot<N>-<timestamp>.json`; library unavailable → refuse the write)
+- [x] Read back after writing; byte-for-byte verification
+- [x] Refuse to load onto a different model; warn when the firmware differs
+- [x] CLI `diff <name> <slot>`, `load <name> <slot>` with `--dry-run` (prints packets, sends nothing), `restore <slot>` (newest backup)
+- [x] Dry-run test on slot 4; show output
+- [x] **Ask before the first real write.** Then do a real load to slot 4, verify, power-cycle the controller, verify again (persistence), restore, verify.
+- [x] Notes and commit. **Stop for review.**
+
+### Notes for future sessions (step 3)
+
+- Proven 2026-12-13 on slot 4: load "Slot 2 test" (2 one-byte writes at 0xB3/0x152, acks `10 06 00`), read-back OK; **survived a power cycle** (no commit command needed); GameSir Connect re-read it identically (`gscca verify`); `restore 4` put it back and a second restore was a no-op.
+- `cyclone2.tested = true` now, so `--allow-untested` is no longer needed; real writes still need `--yes`.
+- Busy acks (`06 01`) were never seen; the retry path is untested on hardware.
+- A real *interrupted* write (controller sleeping or dongle pulled mid-write) hasn't been tested. The error message names the backup; step 5 covers it.
+- Backups: `<library>/backups/slot<N>-<ISO time>.json`, `reason: load|restore`. "Restore previous" uses the newest `load` backup.
+- Test helpers (not in the repo): wake alert and power-cycle prompt scripts using a Windows balloon notification plus sounds and `gscca status` / `gscca wait-awake`.
 
 ## Step 4: Electron app (UI only, no new protocol code)
 
