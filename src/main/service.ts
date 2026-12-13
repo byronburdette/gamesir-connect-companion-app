@@ -8,6 +8,7 @@ import { basename, join } from 'node:path'
 import { DRIVERS, getDriver, scan, withController, type FoundController, type ScanResult } from '../protocol/session'
 import type { DecodedBlock, Driver, Remap } from '../protocol/types'
 import { ProtocolError } from '../protocol/types'
+import { findGameSirConnect } from '../protocol/connect-process'
 import { differsOnlyInMask, fromHex, slotHash, toHex, validateProfile, PROFILE_FORMAT, PROFILE_FORMAT_VERSION, type ProfileFile } from '../library/profile'
 import { listProfiles, sanitizeFileName, saveProfile, writeJson, type LibraryEntry } from '../library/library'
 import { checkLibraryDir, loadSettings, resolveLibraryDir, saveSettings } from '../library/settings'
@@ -96,8 +97,10 @@ export class AppService {
   private autoLastActive?: number
   private watchTimer?: ReturnType<typeof setInterval>
   private lastScanKey = ''
+  private connectPath: string | undefined
   private state: AppState = {
     connectRunning: 'no',
+    connectInstalled: false,
     device: { status: 'loading' },
     slots: null,
     shift: null,
@@ -122,6 +125,11 @@ export class AppService {
     this.state.autoShift = AUTO_SHIFT_AVAILABLE && s.autoShiftSwap === true
     if (this.state.autoShift) this.startAuto()
     this.watchTimer = setInterval(() => void this.watchTick(), WATCH_MS)
+    void findGameSirConnect().then((p) => {
+      this.connectPath = p
+      this.state.connectInstalled = !!p
+      this.publish()
+    })
   }
 
   /** What enumeration sees, as a string: a change means the device status changed. */
@@ -824,6 +832,25 @@ export class AppService {
     })
   }
 
+  /**
+   * Launch GameSir Connect (to edit remaps). Runs in the queue so it never starts during a
+   * controller operation, and marks Connect as running at once so nothing opens the device after.
+   */
+  openGameSirConnect(): Promise<Result<void>> {
+    return this.exclusive(async () => {
+      try {
+        if (!this.connectPath) throw new Error('GameSir Connect doesn’t seem to be installed.')
+        const err = await shell.openPath(this.connectPath)
+        if (err) throw new Error(`Couldn’t open GameSir Connect: ${err}`)
+        this.state.connectRunning = 'yes'
+        this.lastScanKey = '' // the next status check confirms (or corrects) this
+        return ok(undefined)
+      } catch (e) {
+        return fail(e)
+      }
+    })
+  }
+
   async openLibraryFolder(): Promise<void> {
     if (this.state.library.available) await shell.openPath(this.state.library.dir)
   }
@@ -886,6 +913,7 @@ export class AppService {
       importProfiles: () => this.importProfiles(),
       exportProfile: (i) => this.exportProfile(i),
       openLibraryFolder: () => this.openLibraryFolder(),
+      openGameSirConnect: () => this.openGameSirConnect(),
       chooseLibraryFolder: (c) => this.chooseLibraryFolder(c),
       resetLibraryFolder: () => this.resetLibraryFolder(),
       setTheme: (t) => this.setTheme(t),

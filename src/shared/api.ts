@@ -97,6 +97,8 @@ export interface LibraryView {
 
 export interface AppState {
   connectRunning: 'yes' | 'no' | 'unknown'
+  /** GameSir Connect was found on this PC, so it can be opened from here. */
+  connectInstalled: boolean
   device: DeviceView
   slots: SlotView[] | null
   shift: ShiftView | null
@@ -208,6 +210,7 @@ export interface GsccaApi {
   importProfiles(): Promise<Result<{ imported: string[]; failed: string[] }>>
   exportProfile(id: string): Promise<Result<string | null>>
   openLibraryFolder(): Promise<void>
+  openGameSirConnect(): Promise<Result<void>>
   chooseLibraryFolder(copyExisting: boolean): Promise<Result<string | null>>
   resetLibraryFolder(): Promise<Result<string>>
 

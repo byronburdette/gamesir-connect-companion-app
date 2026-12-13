@@ -51,7 +51,7 @@ GameSir Connect also supports the Tarantula Pro, Super Nova / Nova Pro, Tegenari
 
 ## Interface
 
-- **Top bar:** controller status (connected through the dongle or wired / not found / controller off or not paired) and firmware version. If GameSir Connect is running, show a clear warning, turn off every action that touches the device, and show the last known slot data (if any) as stale.
+- **Top bar:** controller status (connected through the dongle or wired / not found / controller off or not paired) and firmware version. If GameSir Connect is running, show a clear warning, turn off every action that touches the device, and show the last known slot data (if any) as stale. An **Open GameSir Connect** button (shown when Connect is installed: usual folder, else its uninstall record) launches it for editing remaps; it's disabled while Connect is running or an operation is in progress, and the app treats Connect as running from the moment it's launched.
 - **Slot panel:** 4 cards, one per slot. Each card shows:
   - Which library profile is in the slot. The block has a 32-byte name field, but GameSir Connect doesn't use it for the C2 and it's empty, so identify the profile by comparing the slot's bytes with the library (hash). The driver defines which bytes the hash skips: for the C2, the vibration-strength bytes (`0x20–0x23`), which the controller changes by itself through a hotkey (see PROTOCOL.md §6). A difference only there shows as a "vibration differs" note, not "modified". If nothing matches, show "Unsaved / modified".
   - A short summary of the remaps (e.g. "L4→A, R4→B, Select→M").

@@ -19,6 +19,7 @@ const api: GsccaApi = {
   importProfiles: call('importProfiles') as GsccaApi['importProfiles'],
   exportProfile: call('exportProfile') as GsccaApi['exportProfile'],
   openLibraryFolder: call('openLibraryFolder') as GsccaApi['openLibraryFolder'],
+  openGameSirConnect: call('openGameSirConnect') as GsccaApi['openGameSirConnect'],
   chooseLibraryFolder: call('chooseLibraryFolder') as GsccaApi['chooseLibraryFolder'],
   resetLibraryFolder: call('resetLibraryFolder') as GsccaApi['resetLibraryFolder'],
   setTheme: call('setTheme') as GsccaApi['setTheme'],
