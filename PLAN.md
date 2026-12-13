@@ -60,7 +60,7 @@ Requirements live in SPEC.md. This file tracks progress. Stop after each numbere
 
 - [ ] Cyclone 2 `writeRange`, sending only the profile-write command. The transport enforces the command allowlist and bounds (`idx` 1–4, `offset+len ≤ 680`, `len ≤ 58`).
 - [ ] Diff engine: saved bytes vs current block → minimal changed ranges
-- [ ] Automatic backup before every write (`backups/slot<N>-<timestamp>.json`)
+- [ ] Automatic backup before every write (`<library>/backups/slot<N>-<timestamp>.json`; library unavailable → refuse the write)
 - [ ] Read back after writing; byte-for-byte verification
 - [ ] Refuse to load onto a different model; warn when the firmware differs
 - [ ] CLI `diff <name> <slot>`, `load <name> <slot>` with `--dry-run` (prints packets, sends nothing), `restore <slot>` (newest backup)

@@ -1,6 +1,6 @@
 // Per-machine settings (kept in local app data, never in the library folder), shared by app and CLI.
-// The library folder itself can live anywhere, e.g. a Google Drive folder, so profiles follow the
-// user between computers.
+// The library folder is just a folder the user points at: local, or synced by any cloud client.
+// Nothing here is specific to a provider. It holds the profiles and a backups/ subfolder.
 
 import { promises as fs } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'

@@ -1,4 +1,5 @@
-// Shared data location for the app and the CLI. Override with GSCCA_HOME (used for tests).
+// Local data location for the app and the CLI (settings.json, dumps, default library).
+// Override with GSCCA_HOME (used for tests). The library folder itself is user-chosen (settings.ts).
 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -12,5 +13,6 @@ export function appDataDir(): string {
 }
 
 export const profilesDir = (root = appDataDir()) => join(root, 'profiles')
-export const backupsDir = (root = appDataDir()) => join(root, 'backups')
+/** Backups live inside the user's library folder, wherever that is (local, Google Drive, OneDrive…). */
+export const backupsDirFor = (libraryDir: string) => join(libraryDir, 'backups')
 export const dumpsDir = (root = appDataDir()) => join(root, 'dumps')
