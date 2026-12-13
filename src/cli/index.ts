@@ -9,7 +9,9 @@ import { scan, withController, type FoundController } from '../protocol/session'
 import type { DecodedBlock, Driver, Remap } from '../protocol/types'
 import { ProtocolError } from '../protocol/types'
 import type { PacketLog } from '../protocol/hid-transport'
-import { listProfiles, saveProfile, sanitizeFileName, writeJson } from '../library/library'
+import { findProfile, listProfiles, saveProfile, sanitizeFileName, writeJson } from '../library/library'
+import { listBackups, planWrite, restorableBackup, sourceFromBackup, sourceFromProfile, writeSlot, type WritePlan, type WriteSource } from '../core/operations'
+import { diffRanges } from '../protocol/diff'
 import { appDataDir, dumpsDir, profilesDir } from '../library/paths'
 import { checkLibraryDir, loadSettings, requireLibraryDir, resolveLibraryDir, saveSettings } from '../library/settings'
 import {
@@ -33,7 +35,7 @@ interface Args {
 function parseArgs(argv: string[]): Args {
   const positional: string[] = []
   const flags: Record<string, string | true> = {}
-  const valued = new Set(['game', 'notes', 'library', 'dump', 'log', 'vuex'])
+  const valued = new Set(['game', 'notes', 'library', 'dump', 'log', 'vuex', 'timeout'])
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a.startsWith('--')) {
@@ -61,6 +63,13 @@ Usage: gscca <command> [options]
   verify [--dump FILE]      Compare the latest dump with GameSir Connect's main.log
                             and vuex.json (run with GameSir Connect open; files only)
   selftest                  Offline checks (decoder, hashing, file names); no hardware
+  diff <name> <slot>        Show what loading profile <name> into <slot> would change
+  load <name> <slot>        Load a library profile into slot 1-4. Shows the plan and the exact
+       [--dry-run] [--yes]  packets; only writes with --yes. Backs up the slot first, then
+                            reads it back and checks every byte.
+  restore <slot> [--yes]    Put back what the last load replaced (newest backup)
+  backups [slot]            List backups in the library's backups folder
+  wait-awake [--timeout S]  Wait until the controller is awake (enumeration only)
   library                   Show where the profile library is stored
   library set <folder> [--copy]   Store profiles in <folder> (e.g. a Google Drive folder);
                             --copy brings the current profiles along (originals are kept)
@@ -68,7 +77,7 @@ Usage: gscca <command> [options]
 
 Options: --library DIR (profile folder), --json, --debug (print HID packets)
 Data folder: ${appDataDir()} (override with GSCCA_HOME)
-Writing to the controller is not available yet (PLAN.md step 3).`)
+Writes need --yes${cyclone2.tested ? '' : ' and --allow-untested (writes not yet proven on hardware)'}.`)
   process.exit(error ? 2 : 0)
 }
 
@@ -292,6 +301,116 @@ async function cmdDump(a: Args): Promise<void> {
   console.log(`Dump written: ${file}`)
 }
 
+
+// ---------- step 3: diff / load / restore / backups ----------
+
+function printPlan(driver: Driver, p: WritePlan, src: WriteSource, showPackets: boolean): void {
+  const before = driver.decode(p.slot, p.current)
+  const after = driver.decode(p.slot, p.target)
+  console.log(`Slot ${p.slot} ← ${src.label}`)
+  console.log(`  now:   ${summary(driver, before)}`)
+  console.log(`  after: ${summary(driver, after)}`)
+  for (const w of p.warnings) console.log(`  ⚠ ${w}`)
+  if (!p.ranges.length) {
+    console.log('  Nothing to write: the slot already holds exactly these bytes.')
+    return
+  }
+  const bytes = p.ranges.reduce((n, r) => n + r.end - r.start, 0)
+  const ranges = p.ranges.map((r) => `0x${r.start.toString(16)}-0x${(r.end - 1).toString(16)}`).join(', ')
+  console.log(`  ${bytes} byte(s) in ${p.ranges.length} range(s) [${ranges}], ${p.packets.length} packet(s)`)
+  if (showPackets) for (const pk of p.packets) console.log(`    >> ${pk.map((x) => x.toString(16).padStart(2, '0')).join(' ')}`)
+}
+
+async function profileSource(dir: string, name: string): Promise<WriteSource> {
+  const e = await findProfile(dir, name)
+  if (!e) throw new Error(`No profile named "${name}" in ${dir}`)
+  return sourceFromProfile(e.profile)
+}
+
+function parseSlotArg(driver: Driver, slot: string | undefined): string {
+  if (!slot || !driver.listBlocks().some((b) => b.kind === 'slot' && b.id === slot)) usage(`slot must be 1-${driver.slotCount}`)
+  return slot
+}
+
+async function cmdDiff(a: Args): Promise<void> {
+  const slotArg = a.positional[a.positional.length - 1]
+  const name = a.positional.slice(0, -1).join(' ')
+  if (!name) usage('diff needs <name> <slot>')
+  const dir = await libraryDir(a)
+  const src = await profileSource(dir, name)
+  const found = await requireController()
+  const slot = parseSlotArg(found.driver, slotArg)
+  printPlan(found.driver, await planWrite(found, slot, src, packetLogger(a.flags)), src, false)
+}
+
+async function runWrite(a: Args, found: FoundController, slot: string, src: WriteSource, dir: string, reason: 'load' | 'restore'): Promise<void> {
+  const { driver } = found
+  const p = await planWrite(found, slot, src, packetLogger(a.flags))
+  printPlan(driver, p, src, true)
+  if (!p.ranges.length) return
+  if (a.flags['dry-run'] || !a.flags.yes) {
+    console.log(`\nDry run: nothing was sent.${a.flags['dry-run'] ? '' : ' Add --yes to write.'}`)
+    return
+  }
+  console.log('\nWriting…')
+  let lastPhase = ''
+  const r = await writeSlot(found, slot, src, {
+    reason,
+    libraryDir: dir,
+    allowUntested: !!a.flags['allow-untested'],
+    log: packetLogger(a.flags),
+    onProgress: (phase, done, total) => {
+      if (phase !== lastPhase) console.log(`  ${phase}…`)
+      lastPhase = phase
+      if (phase === 'write' && done === total) console.log(`  wrote ${total} byte(s)`)
+    }
+  })
+  if (!r.written) console.log('  Nothing to write (the slot changed to match in the meantime).')
+  else console.log(`✔ Slot ${slot} now holds ${src.label}; all ${r.plan.target.length} bytes verified by reading back.\n  Backup of the previous contents: ${r.backupFile}`)
+}
+
+async function cmdLoad(a: Args): Promise<void> {
+  const slotArg = a.positional[a.positional.length - 1]
+  const name = a.positional.slice(0, -1).join(' ')
+  if (!name) usage('load needs <name> <slot>')
+  const dir = await libraryDir(a)
+  const src = await profileSource(dir, name)
+  const found = await requireController()
+  await runWrite(a, found, parseSlotArg(found.driver, slotArg), src, dir, 'load')
+}
+
+async function cmdRestore(a: Args): Promise<void> {
+  const dir = await libraryDir(a)
+  const found = await requireController()
+  const slot = parseSlotArg(found.driver, a.positional[0])
+  const b = await restorableBackup(dir, slot)
+  if (!b) throw new Error(`No backup to restore for slot ${slot} in ${dir}`)
+  console.log(`Backup: ${b.file} (taken before loading ${b.backup.replacedWith})`)
+  await runWrite(a, found, slot, sourceFromBackup(b.backup), dir, 'restore')
+}
+
+async function cmdBackups(a: Args): Promise<void> {
+  const dir = await libraryDir(a)
+  const list = await listBackups(dir, a.positional[0])
+  if (!list.length) return console.log(`No backups in ${dir}`)
+  for (const { file, backup } of list)
+    console.log(`${backup.createdAt}  slot ${backup.slot}  before ${backup.reason === 'load' ? 'loading' : 'restoring'} ${backup.replacedWith}\n    ${file}`)
+}
+
+async function cmdWaitAwake(a: Args): Promise<void> {
+  const timeout = Number(a.flags.timeout ?? 300) * 1000
+  const deadline = Date.now() + timeout
+  let announced = false
+  for (;;) {
+    const s = await scan()
+    if (s.controllers.some((c) => c.detection.state === 'ready')) return console.log('Controller is awake.')
+    if (!announced) console.log(s.controllers.length ? 'Controller is asleep; waiting for it to wake…' : 'No controller or dongle found; waiting…')
+    announced = true
+    if (Date.now() > deadline) throw new ProtocolError('Timed out waiting for the controller to wake.', 'ASLEEP')
+    await new Promise((r) => setTimeout(r, 1000))
+  }
+}
+
 // ---------- verify (files only; safe while GameSir Connect is running) ----------
 
 interface Dump {
@@ -427,12 +546,28 @@ async function cmdSelftest(a: Args): Promise<void> {
   check(!refused([0x0f, 0x04, 1, 0, 0, 58]), 'allows reading slot 1, first chunk')
   check(!refused([0x0f, 0x04, 0x20, 2, 0x44, 55]), 'allows reading the last Light chunk')
   check(refused([0x0f, 0x04, 1, 2, 0x7e, 43]), 'refuses a read past the end of a slot')
-  check(refused([0x0f, 0x03, 4, 0, 0, 1, 0]), 'refuses WRITE (not enabled until step 3)')
+  check(!refused([0x0f, 0x03, 4, 0, 0xb3, 1, 9]), 'allows a bounded write to slot 4')
+  check(refused([0x0f, 0x03, 4, 2, 0xa7, 2, 0, 0]), 'refuses a write past the end of a slot')
+  check(refused([0x0f, 0x03, 5, 0, 0, 1, 0]), 'refuses writes to the Shift layer')
+  check(refused([0x0f, 0x03, 0x20, 0, 0, 1, 0]), 'refuses writes to Lighting')
+  check(refused([0x0f, 0x03, 4, 0, 0, 3, 1]), 'refuses a write whose length byte lies about the payload')
   check(refused([0x0f, 0x03, 1, 0x03, 0x9e, 6]), 'refuses the device-ID write (0x03 at 0x39E)')
   check(refused([0x0f, 0xfc]), 'refuses enter-upgrade (0xFC)')
   check(refused([0x0f, 0x17, 0x55, 0x88]), 'refuses quick update (0x17)')
   check(refused([0x0f, 0xfd, 1]), 'refuses calibration (0xFD)')
   check(refused([0x0f, 0x07, 2]), 'refuses switch profile (0x07)')
+
+  console.log('Write planning')
+  const pk = driver.planWrite('4', 0x100, new Uint8Array(100).fill(7))
+  check(pk.length === 2 && pk[0][5] === 58 && pk[1][5] === 42 && pk[1][3] * 256 + pk[1][4] === 0x13a, '100 bytes → 2 packets (58 + 42) at the right offsets')
+  const cur = new Uint8Array(680)
+  const tgt = new Uint8Array(680)
+  tgt[0xb3] = 9
+  tgt[0xb6] = 1
+  tgt[0x152] = 2
+  const rg = diffRanges(cur, tgt)
+  check(rg.length === 2 && rg[0].start === 0xb3 && rg[0].end === 0xb7 && rg[1].start === 0x152, 'diff merges nearby changes and keeps distant ones separate')
+  check(diffRanges(cur, cur).length === 0, 'identical blocks → nothing to write')
 
   console.log('Detection')
   check(driver.detect({ vendorId: 0x3537, productId: 0x100b, usagePage: 0xfff0, release: 0x121, interface: 1, path: 'x' })?.state === 'ready', 'dongle 0x100B usage 0xFFF0 is ready')
@@ -488,6 +623,16 @@ async function main(): Promise<void> {
       return cmdSelftest(a)
     case 'library':
       return cmdLibrary(a)
+    case 'diff':
+      return cmdDiff(a)
+    case 'load':
+      return cmdLoad(a)
+    case 'restore':
+      return cmdRestore(a)
+    case 'backups':
+      return cmdBackups(a)
+    case 'wait-awake':
+      return cmdWaitAwake(a)
     case 'help':
     case '--help':
     case '-h':

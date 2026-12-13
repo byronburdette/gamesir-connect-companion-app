@@ -62,8 +62,9 @@ function asciiVersion(bytes: Buffer): string {
 }
 
 /**
- * Allowlist of what may be sent to a C2 (PROTOCOL.md §3). Step 2 is read-only, so WRITE (0x03) is
- * refused outright here; step 3 enables it with index and bounds checks.
+ * Allowlist of what may be sent to a C2 (PROTOCOL.md §3). WRITE (0x03) is allowed only to the
+ * slot blocks marked writable (indices 1-4), inside the block, and with the length byte matching
+ * the payload: the same command at offset 0x39E sets the device ID, so bounds are essential.
  */
 function guard(p: number[]): void {
   const refuse = (why: string) => {
@@ -78,6 +79,15 @@ function guard(p: number[]): void {
       const off = p[3] * 256 + p[4]
       const len = p[5]
       if (len < 1 || len > CHUNK || off + len > b!.size) refuse('read out of block bounds')
+      return
+    }
+    case CMD.WRITE: {
+      const b = BLOCK_BY_INDEX.get(p[2])
+      if (!b || !b.writable || b.kind !== 'slot') refuse('writes are only allowed to slots 1-4')
+      const off = p[3] * 256 + p[4]
+      const len = p[5]
+      if (len < 1 || len > CHUNK || off + len > b!.size) refuse('write out of block bounds')
+      if (p.length !== 6 + len) refuse('write length byte does not match the payload')
       return
     }
     case CMD.READ_FW:
@@ -149,8 +159,35 @@ export const cyclone2: Driver = {
     return out
   },
 
-  async writeRange(): Promise<void> {
-    throw new ProtocolError('Writing is not implemented until PLAN.md step 3', 'NOT_IMPLEMENTED')
+  planWrite(blockId: string, offset: number, bytes: Uint8Array): number[][] {
+    const b = block(blockId)
+    if (offset < 0 || offset + bytes.length > b.size) throw new ProtocolError(`Write out of ${b.label} bounds`, 'REFUSED')
+    const packets: number[][] = []
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      const len = Math.min(CHUNK, bytes.length - i)
+      const off = offset + i
+      const p = [REPORT_OUT, CMD.WRITE, b.index, off >> 8, off & 0xff, len, ...bytes.subarray(i, i + len)]
+      guard(p)
+      packets.push(p)
+    }
+    return packets
+  },
+
+  async writeRange(t: Transport, blockId: string, offset: number, bytes: Uint8Array, onProgress?: (done: number, total: number) => void): Promise<void> {
+    const packets = cyclone2.planWrite(blockId, offset, bytes)
+    let done = 0
+    for (const p of packets) {
+      // The controller answers 06 00 (done) or 06 01 (busy: send again shortly). Rewriting the same
+      // bytes at the same offset is idempotent, so resends are safe.
+      for (let attempt = 0; ; attempt++) {
+        const r = await t.request(p, (x) => isReply(x, CMD.ACK))
+        if (r[2] !== 1) break
+        if (attempt >= 20) throw new ProtocolError('The controller stayed busy while writing', 'BUSY')
+        await new Promise((res) => setTimeout(res, 50))
+      }
+      done += p[5]
+      onProgress?.(done, bytes.length)
+    }
   },
 
   decode(blockId: string, bytes: Uint8Array) {

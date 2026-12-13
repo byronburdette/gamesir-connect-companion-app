@@ -113,7 +113,9 @@ export interface Driver {
   getInfo(t: Transport): Promise<DeviceInfo>
   getActiveSlot(t: Transport): Promise<number>
   readBlock(t: Transport, blockId: string, onProgress?: (done: number, total: number) => void): Promise<Uint8Array>
-  writeRange(t: Transport, blockId: string, offset: number, bytes: Uint8Array): Promise<void>
+  /** The exact packets writeRange would send (pure; used for dry runs). Each passes `guard`. */
+  planWrite(blockId: string, offset: number, bytes: Uint8Array): number[][]
+  writeRange(t: Transport, blockId: string, offset: number, bytes: Uint8Array, onProgress?: (done: number, total: number) => void): Promise<void>
   decode(blockId: string, bytes: Uint8Array): DecodedBlock
   /** Ranges excluded from the identity hash for a block kind (bytes the controller changes by itself). */
   hashMask(kind: BlockKind): ByteRange[]
