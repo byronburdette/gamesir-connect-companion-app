@@ -61,6 +61,19 @@ GameSir Connect also supports the Tarantula Pro, Super Nova / Nova Pro, Tegenari
 - **Loading flow:** before anything is written, show what will change (old remap summary → new). Then confirm, write with a progress indicator, read the slot back to verify, and report success or failure. Back up the slot's previous contents automatically (`<library>/backups/slot<N>-<timestamp>.json`), and keep a "Restore previous" option for the last change. "Restore previous" survives app restarts: it uses the newest backup for that slot.
 - Show remaps in plain button names (A/B/X/Y, LB/RB, LT/RT, back buttons L4/R4, keyboard keys), not internal codes like CRO/CIR/FL1/KB_LCTRL. The mapping list is in the app's code and in `vuex.json` (`MappingList`, `CanMappingKeys`).
 
+## Shift layers
+
+The controller has **one** Shift layer, shared by all 4 slots (PROTOCOL.md §7). A slot uses it when one of its buttons is mapped to Shift: while that button is held, the whole Shift layer replaces the slot (buttons the Shift layer doesn't remap act as themselves, **not** as the slot's remaps). GameSir Connect treats this layer as global. This app treats it as **part of a profile**, because a Shift setup only makes sense for the game it was made for.
+
+- **A profile owns its Shift layer.** Saving a slot that uses Shift stores the controller's current Shift layer in the profile (`blocks.shift`). A profile whose slot doesn't use Shift has no Shift layer.
+- **No merging, ever.** The Shift layer on the controller is always exactly one profile's Shift layer (or one nobody saved). Combining layers would give a game Shift actions it was never set up for.
+- **Loading is deliberate.** Loading a profile that has a Shift layer shows an explicit choice in the load dialog: "Also load its Shift layer" (on by default, because the profile was saved with it), with a preview of the Shift remaps it brings. If another slot also uses Shift, the dialog names it and says that slot's Shift button will do this profile's Shift actions while this layer is loaded.
+- **Shift card.** Next to the slot cards, a "Shift layer" card shows whose Shift layer is on the controller (matched by hash against the library's profiles; otherwise "Unsaved / modified"), its remap summary, and which slots use Shift. Drop a profile on it, or click a profile then the card, to load only that profile's Shift layer ("hot-swap"). Profiles without a Shift layer can't be dropped there. Same flow as a slot: preview, confirm, back up, write, read back and compare. "Restore previous" works the same way (`<library>/backups/shift-<timestamp>.json`).
+- **Slot cards say when Shift doesn't fit.** A slot that uses Shift and matches a library profile shows a note when the loaded Shift layer isn't that profile's ("Shift layer: Game A's").
+- A loaded Shift layer takes effect immediately (no slot switch needed) and survives a power cycle (proven 2026-12-13).
+- **Later option, not built:** automatically swapping in the active slot's Shift layer when you switch slots on the controller. It would need the app to open the device every few seconds to check the active slot, which breaks the "never hold or poll the device while idle" rule, so it needs a decision first.
+- CLI: `load-shift <name>` loads a profile's Shift layer; `restore shift` puts back the previous one.
+
 ## Styling
 
 - Tailwind CSS + shadcn/ui (Radix-based components copied into the project) for dialogs, dropdowns, toasts, tooltips, cards and badges. `dnd-kit` for drag-and-drop between the library and the slot cards.
@@ -90,7 +103,7 @@ GameSir Connect also supports the Tarantula Pro, Super Nova / Nova Pro, Tegenari
   - Lighting: `Index Light, Offset 0x00/0x04, Length 1`
 - Other function names worth searching for in the code: `proxyC2`, `commanderProxy`, `reqSwitchProfile`, `setProfileByProperty`, `setKeyProfile`, `newProfileBytes`, `ProfileChanged`, `ProfileNumberChanged`.
 - So each slot is a fixed-size binary block that can be written at any offset. Find the block size, the packet layout (report ID, command bytes, how data is split into chunks, any checksum) and whether a "commit/save" command is needed after writing.
-- Decide whether saved profiles should include the Shift layer (`profileShift`) and lighting (`profileLight`), or only slots 1–4, and explain the choice in `PROTOCOL.md`. **Decided (PROTOCOL.md §7):** profiles hold the 680-byte slot block. The global Shift block is stored alongside when the slot enables Shift, but loaded only on explicit opt-in. Light is excluded and only captured in full backups.
+- Decide whether saved profiles should include the Shift layer (`profileShift`) and lighting (`profileLight`), or only slots 1–4, and explain the choice in `PROTOCOL.md`. **Decided (PROTOCOL.md §7, revised 2026-12-13):** a profile holds its 680-byte slot block, plus its own Shift layer when the slot uses Shift (see "Shift layers" below). Light is excluded and only captured in full backups.
 - **Survey result (PROTOCOL.md §9):** none of the other named models shares the C2 protocol (three are DLL-based, and Tegenaria Lite has no onboard profiles), so no read-only "untested" drivers are planned for now.
 
 ## Plan (one step at a time, and stop after each one so I can check)
@@ -104,12 +117,12 @@ The detailed checklist is in PLAN.md. In summary:
    - `vuex.json` only contains device data **while GameSir Connect is running** with the controller connected (it's emptied on exit), so it is read while Connect is open.
 3. **Write path (CLI), carefully.** `writeRange`, diffing, backups and `load` / `diff` / "restore previous". **All write-side protocol work happens here.**
    - Before every write, automatically back up the current slot.
-   - Never send DFU, firmware or reset commands. Only send the same profile-write command the app uses. The transport enforces an **allowlist** of commands (`0x04` read, `0x09` firmware, `0x0B` active slot, `0xF2` heartbeat, `0x03` write) **and** bounds every write (`idx` 1–4, `offset + len ≤ 680`), because the same write command at a larger offset sets the device ID (PROTOCOL.md §3).
+   - Never send DFU, firmware or reset commands. Only send the same profile-write command the app uses. The transport enforces an **allowlist** of commands (`0x04` read, `0x09` firmware, `0x0B` active slot, `0xF2` heartbeat, `0x03` write) **and** bounds every write (`idx` 1–4 and, since 2026-12-13, Shift `5`; never Light; `offset + len ≤ 680`), because the same write command at a larger offset sets the device ID (PROTOCOL.md §3).
    - Check that writes survive a controller power cycle (there's no commit command).
    - Read the slot back after writing and confirm every byte matches.
    - First test: `diff` and a dry run that prints the packets without sending them. **Ask me before the first real write.** Use slot 4 as the test slot (it's the least important to me).
 4. **Electron app.** Build the UI on the proven protocol module. No new protocol code goes in at this step; steps 2–3 provide everything the UI needs.
-5. **Polish and packaging.** Error handling (dongle unplugged, controller asleep, write interrupted part-way), the `electron-builder` installer and a short README. Wired USB support, if it's easy, comes here at the earliest.
+5. **Shift layers, polish and packaging.** Per-profile Shift layers (see "Shift layers"). Error handling (dongle unplugged, controller asleep, write interrupted part-way), the `electron-builder` installer and a short README. Wired USB support, if it's easy, comes here at the earliest.
 
 ## Constraints
 

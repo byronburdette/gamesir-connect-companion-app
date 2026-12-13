@@ -22,6 +22,7 @@ export interface BackupFile {
   driverVersion: string
   firmware: string
   dongleFirmware?: string
+  /** Block id: '1'-'4' or 'shift'. */
   slot: string
   /** Why the backup was made: before loading a profile, or before restoring a backup. */
   reason: 'load' | 'restore'
@@ -45,7 +46,7 @@ export async function listBackups(libraryDir: string, slot?: string): Promise<Ba
     throw e
   }
   const out: BackupEntry[] = []
-  for (const f of files.filter((f) => /^slot\w+-.*\.json$/i.test(f))) {
+  for (const f of files.filter((f) => /^(slot\w+|shift)-.*\.json$/i.test(f))) {
     try {
       const backup = JSON.parse(await fs.readFile(join(dir, f), 'utf8')) as BackupFile
       if (backup.format !== BACKUP_FORMAT) continue
@@ -67,7 +68,8 @@ async function writeBackup(libraryDir: string, b: Omit<BackupFile, 'format' | 'f
   const dir = backupsDirFor(libraryDir)
   await fs.mkdir(dir, { recursive: true })
   const createdAt = new Date().toISOString()
-  const file = join(dir, `slot${b.slot}-${createdAt.replace(/[:.]/g, '-')}.json`)
+  const prefix = /^\d+$/.test(b.slot) ? `slot${b.slot}` : b.slot // slot4-…, shift-…
+  const file = join(dir, `${prefix}-${createdAt.replace(/[:.]/g, '-')}.json`)
   const data: BackupFile = { format: BACKUP_FORMAT, formatVersion: 1, createdAt, ...b }
   const tmp = `${file}.tmp-${process.pid}`
   await fs.writeFile(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8')
@@ -106,8 +108,9 @@ export function sourceFromBackup(b: BackupFile): WriteSource {
 
 function checkCompatible(driver: Driver, slot: string, src: WriteSource): Uint8Array {
   if (src.model !== driver.id) throw new ProtocolError(`${src.label} is for model ${src.model}, but the connected controller is ${driver.id}. Refusing to load it.`, 'REFUSED')
-  const b = driver.listBlocks().find((x) => x.id === slot && x.kind === 'slot')
-  if (!b) throw new ProtocolError(`Slot must be 1-${driver.slotCount}`, 'REFUSED')
+  // Targets: the slots and the Shift layer. Never Light (global, cosmetic, not in profiles).
+  const b = driver.listBlocks().find((x) => x.id === slot && (x.kind === 'slot' || x.kind === 'shift'))
+  if (!b) throw new ProtocolError(`Target must be a slot (1-${driver.slotCount}) or the Shift layer`, 'REFUSED')
   if (!b.writable) throw new ProtocolError(`${b.label} is not writable`, 'REFUSED')
   if (src.bytes.length !== b.size) throw new ProtocolError(`${src.label} has ${src.bytes.length} bytes; ${b.label} needs ${b.size}`, 'REFUSED')
   return src.bytes

@@ -21,10 +21,10 @@ Windows Electron app + CLI for saving and loading GameSir controller profile slo
 ## Safety rules (non-negotiable)
 
 - Never modify anything under `C:\Program Files (x86)\GameSir Connect\`. The extracted `app.asar` copy lives in `d:\webapps\gamesir-re\`, outside the repo.
-- Never send DFU, firmware-update or reset commands. Only the profile read/write/info commands documented in PROTOCOL.md; the transport enforces a command allowlist and write bounds (idx 1–4, offset+len ≤ block size), since the write command at a larger offset sets the device ID.
+- Never send DFU, firmware-update or reset commands. Only the profile read/write/info commands documented in PROTOCOL.md; the transport enforces a command allowlist and write bounds (idx 1–5, i.e. slots and Shift, never Light; offset+len ≤ block size), since the write command at a larger offset sets the device ID.
 - Never open the HID device while GameSir Connect is running (enumeration is fine). Never hold the device open while idle: open → operate → close.
 - Back up a block before every write; read back and verify every byte after.
-- Writes were proven in step 3 (2026-12-13). During development, test writes go to **slot 4 only**; ask the user before writing any other slot. Real writes need `--yes`.
+- Writes were proven in step 3 (2026-12-13). During development, test writes go to **slot 4 only**; ask the user before writing any other slot. The Shift block is global: write it in tests only after the user has OK'd it, and restore it after. Real writes need `--yes`.
 - Don't commit backups, dumps, profile library data or GameSir's code.
 
 ## Workflow

@@ -100,8 +100,19 @@ Requirements live in SPEC.md. This file tracks progress. Stop after each numbere
 - The renderer bundle is ~1.1 MB (not split); that's fine for a local app.
 
 
-## Step 5: Polish and packaging
+## Step 5: Shift layers, polish and packaging
 
+Shift layers (SPEC.md "Shift layers"; PROTOCOL.md §7):
+- [x] Protocol: Shift = button mapped to 231; Fun_Data shift_en is the stick/D-pad swap (decoder fixed). Guard and `writeSlot` accept the Shift block (idx 5, bounded); backups `shift-<ts>.json`; `gscca restore shift`
+- [x] Hardware test (2026-12-13): the Shift layer fully replaces the slot while held (no fallback), a Shift write takes effect immediately, and it persists across a power cycle. Restored afterwards
+- [ ] Profiles: `saveSlot` stores `blocks.shift` when the slot maps a button to Shift (re-save existing profiles that use Shift); profile view shows the Shift remaps
+- [ ] Load dialog: explicit "Also load its Shift layer" choice with a Shift preview, naming other slots that use Shift
+- [ ] Shift card: whose Shift layer is loaded (hash match), its remaps, which slots use it; drop or click-to-assign a profile to hot-swap only its Shift layer; Restore previous
+- [ ] Slot cards: a "Shift layer: X's" note when a slot's profile doesn't own the loaded Shift layer
+- [ ] CLI: `load-shift <name>`; `list` shows the Shift layer and its match
+- [ ] Selftest: Shift detection from 231 mappings; the stick/D-pad note
+
+Polish and packaging:
 - [ ] Errors: dongle unplugged, controller asleep, write interrupted part-way (offer restore from backup)
 - [ ] Wired USB support, if it's easy
 - [ ] Generic app icon; `electron-builder` NSIS installer (Start menu, desktop shortcut, uninstaller)

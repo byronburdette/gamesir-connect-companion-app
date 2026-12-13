@@ -67,7 +67,7 @@ Usage: gscca <command> [options]
   load <name> <slot>        Load a library profile into slot 1-4. Shows the plan and the exact
        [--dry-run] [--yes]  packets; only writes with --yes. Backs up the slot first, then
                             reads it back and checks every byte.
-  restore <slot> [--yes]    Put back what the last load replaced (newest backup)
+  restore <slot|shift> [--yes]  Put back what the last load replaced (newest backup)
   backups [slot]            List backups in the library's backups folder
   status                    ready / asleep / not_found (enumeration only)
   wait-awake [--timeout S]  Wait until the controller is awake (enumeration only)
@@ -328,8 +328,9 @@ async function profileSource(dir: string, name: string): Promise<WriteSource> {
   return sourceFromProfile(e.profile)
 }
 
-function parseSlotArg(driver: Driver, slot: string | undefined): string {
-  if (!slot || !driver.listBlocks().some((b) => b.kind === 'slot' && b.id === slot)) usage(`slot must be 1-${driver.slotCount}`)
+function parseSlotArg(driver: Driver, slot: string | undefined, allowShift = false): string {
+  const ok = (b: { kind: string; id: string }) => b.id === slot && (b.kind === 'slot' || (allowShift && b.kind === 'shift'))
+  if (!slot || !driver.listBlocks().some(ok)) usage(`slot must be 1-${driver.slotCount}${allowShift ? ' or "shift"' : ''}`)
   return slot
 }
 
@@ -367,7 +368,7 @@ async function runWrite(a: Args, found: FoundController, slot: string, src: Writ
     }
   })
   if (!r.written) console.log('  Nothing to write (the slot changed to match in the meantime).')
-  else console.log(`✔ Slot ${slot} now holds ${src.label}; all ${r.plan.target.length} bytes verified by reading back.\n  Backup of the previous contents: ${r.backupFile}`)
+  else console.log(`✔ ${slot === 'shift' ? 'The Shift layer' : `Slot ${slot}`} now holds ${src.label}; all ${r.plan.target.length} bytes verified by reading back.\n  Backup of the previous contents: ${r.backupFile}`)
 }
 
 async function cmdLoad(a: Args): Promise<void> {
@@ -383,7 +384,7 @@ async function cmdLoad(a: Args): Promise<void> {
 async function cmdRestore(a: Args): Promise<void> {
   const dir = await libraryDir(a)
   const found = await requireController()
-  const slot = parseSlotArg(found.driver, a.positional[0])
+  const slot = parseSlotArg(found.driver, a.positional[0], true)
   const b = await restorableBackup(dir, slot)
   if (!b) throw new Error(`No backup to restore for slot ${slot} in ${dir}`)
   console.log(`Backup: ${b.file} (taken before loading ${b.backup.replacedWith})`)
@@ -558,7 +559,8 @@ async function cmdSelftest(a: Args): Promise<void> {
   check(refused([0x0f, 0x04, 1, 2, 0x7e, 43]), 'refuses a read past the end of a slot')
   check(!refused([0x0f, 0x03, 4, 0, 0xb3, 1, 9]), 'allows a bounded write to slot 4')
   check(refused([0x0f, 0x03, 4, 2, 0xa7, 2, 0, 0]), 'refuses a write past the end of a slot')
-  check(refused([0x0f, 0x03, 5, 0, 0, 1, 0]), 'refuses writes to the Shift layer')
+  check(!refused([0x0f, 0x03, 5, 0, 0x7b, 1, 106]), 'allows a bounded write to the Shift layer')
+  check(refused([0x0f, 0x03, 5, 2, 0xa7, 2, 0, 0]), 'refuses a write past the end of the Shift layer')
   check(refused([0x0f, 0x03, 0x20, 0, 0, 1, 0]), 'refuses writes to Lighting')
   check(refused([0x0f, 0x03, 4, 0, 0, 3, 1]), 'refuses a write whose length byte lies about the payload')
   check(refused([0x0f, 0x03, 1, 0x03, 0x9e, 6]), 'refuses the device-ID write (0x03 at 0x39E)')
@@ -586,7 +588,7 @@ async function cmdSelftest(a: Args): Promise<void> {
   const rejects = async (f: () => Promise<unknown>) => f().then(() => false, (e) => e instanceof ProtocolError && e.code === 'REFUSED')
   check(await rejects(() => planWrite(fakeFound, '4', foreign)), 'refuses a profile from another model (before opening anything)')
   check(await rejects(() => planWrite(fakeFound, '4', short)), 'refuses a block of the wrong size')
-  check(await rejects(() => planWrite(fakeFound, 'shift', { ...short, bytes: new Uint8Array(680) })), 'refuses non-slot targets')
+  check(await rejects(() => planWrite(fakeFound, 'light', { ...short, bytes: new Uint8Array(635) })), 'refuses Lighting as a target')
 
   console.log('Detection')
   check(driver.detect({ vendorId: 0x3537, productId: 0x100b, usagePage: 0xfff0, release: 0x121, interface: 1, path: 'x' })?.state === 'ready', 'dongle 0x100B usage 0xFFF0 is ready')

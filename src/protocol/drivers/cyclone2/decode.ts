@@ -3,7 +3,7 @@
 // quirks such as the shorter last macro step) so it can be compared with vuex.json in step 2.
 
 import type { DecodedBlock, Remap } from '../../types'
-import { codeForValue } from './keycodes'
+import { BUTTON_NAMES, codeForValue } from './keycodes'
 
 export const SLOT_SIZE = 680
 export const LIGHT_SIZE = 635
@@ -187,8 +187,13 @@ export function decodeSlot(bytes: Uint8Array): DecodedBlock {
 
   const ext = raw.Fun_Data.extend_module
   const notes: string[] = []
-  const usesShift = bit(ext.shift_en, 0)
-  if (usesShift) notes.push(`Shift layer on (Shift button: ${codeForValue(ext.shift_value) || ext.shift_value})`)
+  // A slot uses the (global) Shift layer when one of its buttons is mapped to Shift (231): holding
+  // that button switches to the Shift block. Fun_Data shift_en/shift_value is NOT the Shift layer:
+  // Connect reads it as "swap left stick and D-pad" (shiftEnable && shiftValue == 1).
+  const shiftKeys = remaps.filter((r) => r.to.includes('Shift')).map((r) => r.from)
+  const usesShift = shiftKeys.length > 0
+  if (usesShift) notes.push(`Uses the Shift layer (hold ${shiftKeys.map((k) => BUTTON_NAMES[k] ?? k).join(' / ')})`)
+  if (bit(ext.shift_en, 0) && ext.shift_value === 1) notes.push('Left stick and D-pad swapped')
   if (bit(ext.xinput_abxy_change, 0)) notes.push('ABXY swapped (XInput)')
   if (bit(ext.switch_abxy_change, 0)) notes.push('ABXY swapped (Switch)')
   if (bit(ext.dpad_diagonal_lock_en, 0)) notes.push('D-pad diagonal lock')

@@ -39,7 +39,7 @@ const BLOCKS: BlockInfo[] = [
   { id: '2', kind: 'slot', index: 2, size: SLOT_SIZE, label: 'Slot 2', writable: true },
   { id: '3', kind: 'slot', index: 3, size: SLOT_SIZE, label: 'Slot 3', writable: true },
   { id: '4', kind: 'slot', index: 4, size: SLOT_SIZE, label: 'Slot 4', writable: true },
-  { id: 'shift', kind: 'shift', index: 5, size: SLOT_SIZE, label: 'Shift layer', writable: false },
+  { id: 'shift', kind: 'shift', index: 5, size: SLOT_SIZE, label: 'Shift layer', writable: true },
   { id: 'light', kind: 'light', index: 0x20, size: LIGHT_SIZE, label: 'Lighting', writable: false }
 ]
 const BLOCK_BY_INDEX = new Map(BLOCKS.map((b) => [b.index, b]))
@@ -63,7 +63,7 @@ function asciiVersion(bytes: Buffer): string {
 
 /**
  * Allowlist of what may be sent to a C2 (PROTOCOL.md §3). WRITE (0x03) is allowed only to the
- * slot blocks marked writable (indices 1-4), inside the block, and with the length byte matching
+ * blocks marked writable (slots 1-4 and Shift, index 5; never Light), inside the block, and with the length byte matching
  * the payload: the same command at offset 0x39E sets the device ID, so bounds are essential.
  */
 function guard(p: number[]): void {
@@ -83,7 +83,7 @@ function guard(p: number[]): void {
     }
     case CMD.WRITE: {
       const b = BLOCK_BY_INDEX.get(p[2])
-      if (!b || !b.writable || b.kind !== 'slot') refuse('writes are only allowed to slots 1-4')
+      if (!b || !b.writable || (b.kind !== 'slot' && b.kind !== 'shift')) refuse('writes are only allowed to slots 1-4 and the Shift layer')
       const off = p[3] * 256 + p[4]
       const len = p[5]
       if (len < 1 || len > CHUNK || off + len > b!.size) refuse('write out of block bounds')

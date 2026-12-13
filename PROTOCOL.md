@@ -61,7 +61,7 @@ All reports are **64 bytes including the report ID**. node-hid on Windows: `writ
 - **Allowlist, not denylist.** The transport only sends `0x04`, `0x09`, `0x0B`, `0xF2`, and (from step 3) `0x03`. Everything else is refused.
 - For reference, the dangerous ones are: `0xFC` enter upgrade/DFU, `0xF0` download, `0x17` (`0F 17 55 88`) quick update, `0xFD` calibration, `0x12` WriteEEPRom, `0x08` WriteProfileToEEPRom, `0x07` SwitchProfile, `0x0D` set light, `0x16` macro record, `0x20` vibration.
 - ⚠️ **`0x03` alone is not safe.** Connect's `getSetDeviceIdCommand` writes the device ID with `0F 03 idx 03 9E …`, which is the profile-write command at **offset 0x39E (926), beyond the 680-byte block**. So the transport also enforces:
-  - `idx ∈ {1,2,3,4}` (Shift `5` only if we choose to support it, §7)
+  - `idx ∈ {1,2,3,4,5}` (slots and Shift; Shift enabled 2026-12-13, §7). Never Light `0x20`.
   - `offset + len ≤ blockSize(idx)` and `1 ≤ len ≤ 58`
 
 ## 4. Read and write sequences (as Connect does them)
@@ -81,7 +81,7 @@ All values are single bytes. No multi-byte integers except the macro times (hi/l
 | Offset | Size | Field |
 |---|---|---|
 | `0x000` | 32 | **ProfileName**, UTF-8, zero-padded. Empty on your C2; Connect doesn't offer renaming for the C2 (the G7 Pro does). |
-| `0x020` | 32 | Fun_Data: `+0..3` motor L/R/LT/RT (0/25/50/75/100), `+4` audio_en, `+5` volume, `+6` mixer, `+7` mic_mute, `+8` mic_sens, `+9` **shift_en**, `+10` shift_value (shift button), `+11` dpad diagonal lock, `+12` xinput ABXY swap, `+13` switch ABXY swap, `+14` report rate, `+15..31` reserved |
+| `0x020` | 32 | Fun_Data: `+0..3` motor L/R/LT/RT (0/25/50/75/100), `+4` audio_en, `+5` volume, `+6` mixer, `+7` mic_mute, `+8` mic_sens, `+9` shift_en, `+10` shift_value (**not** the Shift layer: Connect reads `shift_en && shift_value == 1` as "swap left stick and D-pad", §7), `+11` dpad diagonal lock, `+12` xinput ABXY swap, `+13` switch ABXY swap, `+14` report rate, `+15..31` reserved |
 | `0x040` | 16 × 7 | Buttons, in order: Up, Down, Left, Right, LB, RB, LSB, RSB, A, B, X, Y, Home, View, Menu, Capture. Each is `turbo_en, turbo_speed, map_en, map1, map2, map3, toggle_en`. |
 | `0x0B0` | 159 | L4 (`FL1`): the same 7 bytes, then macro: `status(bit0 en, bit1 press-to-trigger, bit2 cycle), cycleHi, cycleLo, step_num`, then 30 steps × `key, holdHi, holdLo, delayHi, delayLo` (the last step has no delay) |
 | `0x14F` | 159 | R4 (`FR1`): same as L4 |
@@ -116,15 +116,30 @@ The complete table (`ko` / `To`, main.js:12541–13092) and display names (`Bv`,
 
 ## 7. Shift and Light: what goes into a saved profile
 
-- **Shift (index 5)** is one global 680-byte layer shared by all slots. A slot uses it only when `shift_en` is set (Fun_Data +9). It's set in none of your 4 slots, though the Shift block does contain keyboard remaps.
+- **Shift (index 5)** is one global 680-byte layer, same layout as a slot, shared by all slots.
+- **How a slot uses it:** one of the slot's buttons is mapped to `231` (Shift) in its map module. Holding that button switches to the Shift block; releasing it switches back. Connect's "Shift layer settings" dialog is how that mapping is made. The Fun_Data `shift_en` / `shift_value` bytes are unrelated: Connect's UI reads them as "swap left stick and D-pad" (`swapLS2DPad = shiftEnable && shiftValue == 1`). My first notes had that wrong.
 - **Light (index 0x20)** is one global 635-byte block (RGB/animation), unrelated to the slots.
 
-**Decision (approved by the user):**
-- Library profiles contain **only the 680-byte slot block**.
-- The Shift block is **stored alongside** in a profile file when that slot has `shift_en = 1`, but loaded only on explicit opt-in, with a warning that it affects every slot. Shift-block writes stay disabled until slot writes are proven.
+**Proven on hardware (2026-12-13)**, with slot 4 set to L4→Shift and View→K, the Shift block holding A→Z, and keys and XInput recorded by a test window:
+
+| Input on slot 4 | Result | Meaning |
+|---|---|---|
+| View | key K | slot remap |
+| hold L4 + A | key Z | Shift layer active while L4 is held |
+| hold L4 + View | gamepad View (not K) | **no fallback**: the Shift layer fully replaces the slot; unmapped buttons act as themselves |
+| hold L4 + LB | gamepad LB | |
+| A (L4 released) | gamepad A | |
+| after writing A→X into the Shift block: hold L4 + A | key X | a Shift write takes effect **immediately**, with no slot re-select |
+| after a power cycle | the Shift block still has A→X | Shift writes persist like slot writes |
+
+Then the Shift block and slot 4 were restored from their backups and verified.
+
+**Decision (approved by the user, revised 2026-12-13; details in SPEC.md "Shift layers"):**
+- A profile holds its 680-byte slot block, plus **its own Shift layer** (`blocks.shift`) when the slot maps a button to Shift.
+- **No merging.** The controller's Shift layer is always exactly one profile's Shift layer. Loading it is an explicit choice: in the load dialog, or by dropping a profile on the Shift card (hot-swap).
 - Light is **excluded** (global and cosmetic); it is captured only in full backups.
 
-**Reasoning:** a profile has to be "what's in slot N", and moving it between slots must not silently change the other three.
+**Reasoning:** a Shift setup belongs to the game it was made for. Merging layers would give a game Shift actions it never had, which makes the controls impossible to reason about.
 
 ## 8. Verification sources for step 2
 
