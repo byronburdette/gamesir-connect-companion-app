@@ -46,7 +46,7 @@ GameSir Connect also supports the Tarantula Pro, Super Nova / Nova Pro, Tegenari
 
 - **Top bar:** controller status (connected through the dongle or wired / not found / controller off or not paired) and firmware version. If GameSir Connect is running, show a clear warning, turn off every action that touches the device, and show the last known slot data (if any) as stale.
 - **Slot panel:** 4 cards, one per slot. Each card shows:
-  - Which library profile is in the slot. The controller doesn't store names, so identify the profile by comparing the slot's bytes with the library (hash). If the block contains bytes that differ between slots for the same profile (slot index, checksum, counter), the driver defines which bytes the hash skips. If nothing matches, show "Unsaved / modified".
+  - Which library profile is in the slot. The block has a 32-byte name field, but GameSir Connect doesn't use it for the C2 and it's empty, so identify the profile by comparing the slot's bytes with the library (hash). The driver defines which bytes the hash skips: for the C2, the vibration-strength bytes (`0x20–0x23`), which the controller changes by itself through a hotkey (see PROTOCOL.md §6). A difference only there shows as a "vibration differs" note, not "modified". If nothing matches, show "Unsaved / modified".
   - A short summary of the remaps (e.g. "L4→A, R4→B, Select→M").
   - A marker on the slot that's currently active.
   - Buttons: **Save as…** (saves the slot to the library under a name) and **Load profile…** (choose from the library).
@@ -76,14 +76,15 @@ GameSir Connect also supports the Tarantula Pro, Super Nova / Nova Pro, Tegenari
 ## What the logs already show
 
 - Device path used for configuration: `HID#VID_3537&PID_100B&MI_01&Col04#...`. That's the dongle's configuration channel (interface 1, collection 4), separate from the normal gamepad input.
-- When the app connects, it reads the slots from the controller: log lines `loadProfile`, `ReadProfileComplete <bytes>` (only the first 64 bytes are logged), `ReadCurrentProfileAck` and `RefreshProfileAck 10,11,20,0,4,1,...`
+- When the app connects, it reads the slots from the controller: log lines `loadProfile`, `ReadProfileComplete <bytes>` (the `[Recv]` line shows only the first 64 bytes and is corrupted by a logging bug, but a second `[debug] ReadProfileComplete` line logs the **whole block** correctly; see PROTOCOL.md §8), `ReadCurrentProfileAck` and `RefreshProfileAck 10,11,20,0,4,1,...`
 - An edit writes **only the bytes that changed**: `WriteProfile(Index: <1-4|Light>, Offset: <hex>, Length: <n>) - <bytes>`. Examples:
   - Remapping a back button in slot 2: `Index 2, Offset 0xb3, Length 1` and `Index 2, Offset 0x152, Length 1`, logged next to `setKeyProfile {keyName: "FL1"/"FR1", mapKeys: ["KB_LCTRL"/"KB_RCTRL"]}`
   - A stick-curve change in slot 1: `Offset 0x1f1` and `0x20d`, 20–22 bytes
   - Lighting: `Index Light, Offset 0x00/0x04, Length 1`
 - Other function names worth searching for in the code: `proxyC2`, `commanderProxy`, `reqSwitchProfile`, `setProfileByProperty`, `setKeyProfile`, `newProfileBytes`, `ProfileChanged`, `ProfileNumberChanged`.
 - So each slot is a fixed-size binary block that can be written at any offset. Find the block size, the packet layout (report ID, command bytes, how data is split into chunks, any checksum) and whether a "commit/save" command is needed after writing.
-- Decide whether saved profiles should include the Shift layer (`profileShift`) and lighting (`profileLight`), or only slots 1–4, and explain the choice in `PROTOCOL.md`.
+- Decide whether saved profiles should include the Shift layer (`profileShift`) and lighting (`profileLight`), or only slots 1–4, and explain the choice in `PROTOCOL.md`. **Decided (PROTOCOL.md §7):** profiles hold the 680-byte slot block. The global Shift block is stored alongside when the slot enables Shift, but loaded only on explicit opt-in. Light is excluded and only captured in full backups.
+- **Survey result (PROTOCOL.md §9):** none of the other named models shares the C2 protocol (three are DLL-based, and Tegenaria Lite has no onboard profiles), so no read-only "untested" drivers are planned for now.
 
 ## Plan (one step at a time, and stop after each one so I can check)
 
@@ -92,10 +93,12 @@ The detailed checklist is in PLAN.md. In summary:
 1. **Reverse engineering, read-only.** Extract a _copy_ of `app.asar` into a working folder outside the repo (`d:\webapps\gamesir-re\`, using `npx @electron/asar extract`). Never modify anything under Program Files. Find the HID protocol code for C2: how to open the device, how to read a slot, how to write a slot, and how JSON is turned into bytes and back. Write up what you find in `PROTOCOL.md` before writing any tool code. Also include a short **model survey**: for each model GameSir Connect supports, list its VID/PID, which code module or native library it uses (logs show separate paths such as `proxyC2`, `[T3P]`, `[T4N2]` and per-model `sapjoyuniapis_*` libraries), and whether it appears to share the Cyclone 2's protocol. Don't build drivers for other models at this step. Also find out which processes GameSir Connect leaves running after its window closes, and how the block layout decodes into remaps.
 2. **Read path (CLI).** Write the driver interface, the Cyclone 2 driver (`detect`, `listBlocks`, `getInfo`, `getActiveSlot`, `readBlock`, `decode`), the GameSir Connect process check, plus CLI `list` and `save`. **All read-side protocol work happens here**, including firmware version, active slot, connection state and decoding. With GameSir Connect **closed**, save all 4 slots. Then open GameSir Connect, which re-reads the slots, and verify two ways:
    - **Decoded fields** match `_RawProfile` (and `KeyProfiles`) in the refreshed `vuex.json`. `vuex.json` stores parsed fields, not raw bytes, so this is a field-by-field comparison.
-   - **Raw bytes** match the `ReadProfileComplete` lines in `main.log` (which log the first 64 bytes of each read).
+   - **Raw bytes** match the `[debug] ReadProfileComplete` lines in `main.log`, which log the **entire** block, so this is a full byte-for-byte comparison. Never use the `[Recv]` lines as byte data: they're corrupted.
+   - `vuex.json` only contains device data **while GameSir Connect is running** with the controller connected (it's emptied on exit), so it is read while Connect is open.
 3. **Write path (CLI), carefully.** `writeRange`, diffing, backups and `load` / `diff` / "restore previous". **All write-side protocol work happens here.**
    - Before every write, automatically back up the current slot.
-   - Never send DFU, firmware or reset commands. Only send the same profile-write command the app uses.
+   - Never send DFU, firmware or reset commands. Only send the same profile-write command the app uses. The transport enforces an **allowlist** of commands (`0x04` read, `0x09` firmware, `0x0B` active slot, `0xF2` heartbeat, `0x03` write) **and** bounds every write (`idx` 1–4, `offset + len ≤ 680`), because the same write command at a larger offset sets the device ID (PROTOCOL.md §3).
+   - Check that writes survive a controller power cycle (there's no commit command).
    - Read the slot back after writing and confirm every byte matches.
    - First test: `diff` and a dry run that prints the packets without sending them. **Ask me before the first real write.** Use slot 4 as the test slot (it's the least important to me).
 4. **Electron app.** Build the UI on the proven protocol module. No new protocol code goes in at this step; steps 2–3 provide everything the UI needs.

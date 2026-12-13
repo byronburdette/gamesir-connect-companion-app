@@ -10,19 +10,26 @@ Requirements live in SPEC.md. This file tracks progress. Stop after each numbere
 
 ## Step 1: Reverse engineering, read-only → PROTOCOL.md
 
-- [ ] Extract a copy of `app.asar` to `d:\webapps\gamesir-re\` (outside the repo). Nothing under Program Files is modified.
-- [ ] Find the C2 transport: straight `node-hid` from JS, a native DLL (`sapjoyuniapis_*`) or the local 127.0.0.1 service. **If it's a native DLL or a service, stop and report.**
-- [ ] Device open: VID/PID, interface, usage page/usage, which collection (`MI_01&Col04`), report ID and report size
-- [ ] Read path: command bytes, chunking, block size per block (slots 1–4, Shift, Light), acks, checksum
-- [ ] Write path: `WriteProfile(Index, Offset, Length)` packet layout, maximum chunk size, acks, whether a commit/save command follows
-- [ ] Info commands: firmware version, active slot (`ReadCurrentProfileAck`), connection/paired state (`RefreshProfileAck`)
-- [ ] Block layout → remap decoding (`newProfileBytes`, `_RawProfile` fields, `MappingList` / `CanMappingKeys` codes → display names)
-- [ ] Bytes that would break hash matching (slot index, checksum, counters inside a block)
-- [ ] Commands that must never be sent (DFU, firmware, reset): list their opcodes as a denylist
-- [ ] Which processes GameSir Connect leaves running after its window closes (for the "is it running" check)
-- [ ] Decision: whether saved profiles include Shift and Light, with the reasoning
-- [ ] Model survey: VID/PID, code path or DLL, and whether each model shares the C2 protocol (Tarantula Pro, Super Nova / Nova Pro, Tegenaria Lite, Nova 2 Lite)
-- [ ] Write PROTOCOL.md and commit. **Stop for review.**
+- [x] Extract a copy of `app.asar` to `d:\webapps\gamesir-re\` (outside the repo). Nothing under Program Files is modified.
+- [x] Find the C2 transport: straight `node-hid` from JS, a native DLL (`sapjoyuniapis_*`) or the local 127.0.0.1 service. **If it's a native DLL or a service, stop and report.**
+- [x] Device open: VID/PID, interface, usage page/usage, which collection (`MI_01&Col04`), report ID and report size
+- [x] Read path: command bytes, chunking, block size per block (slots 1–4, Shift, Light), acks, checksum
+- [x] Write path: `WriteProfile(Index, Offset, Length)` packet layout, maximum chunk size, acks, whether a commit/save command follows
+- [x] Info commands: firmware version, active slot (`ReadCurrentProfileAck`), connection/paired state (`RefreshProfileAck`). Controller-off behaviour is still open: settled on hardware in step 2
+- [x] Block layout → remap decoding (`newProfileBytes`, `_RawProfile` fields, `MappingList` / `CanMappingKeys` codes → display names)
+- [x] Bytes that would break hash matching (slot index, checksum, counters inside a block)
+- [x] Commands that must never be sent (DFU, firmware, reset): list their opcodes as a denylist (became an allowlist plus write bounds)
+- [x] Which processes GameSir Connect leaves running after its window closes (for the "is it running" check)
+- [x] Decision: whether saved profiles include Shift and Light, with the reasoning
+- [x] Model survey: VID/PID, code path or DLL, and whether each model shares the C2 protocol (Tarantula Pro, Super Nova / Nova Pro, Tegenaria Lite, Nova 2 Lite)
+- [x] Write PROTOCOL.md and commit. **Stop for review.**
+
+### Notes for future sessions
+
+- The C2 uses plain node-hid from JS (`proxyC2`); the DLLs belong to other models. Report IDs: out `0x0F`, in `0x10`, gamepad noise `0x12`. Usage page `0xFFF0`.
+- Blocks: slots 1–4 and Shift (5) are 680 bytes; Light (0x20) is 635. 58 bytes per chunk. No checksum, no commit command.
+- `main.log` `[debug] ReadProfileComplete` lines hold the full block; `[Recv]` lines are corrupted. `vuex.json` only has devices while Connect runs.
+- Extracted and pretty-printed sources: `d:\webapps\gamesir-re\pretty\main.js`. Line references are in PROTOCOL.md.
 
 ## Step 2: Read path (protocol module + CLI)
 
@@ -35,19 +42,20 @@ Requirements live in SPEC.md. This file tracks progress. Stop after each numbere
 - [ ] Profile file format (display name, game, notes, origin: model/firmware/driver/format version, raw block data) and library I/O with file-name sanitizing
 - [ ] CLI `list` (device status, firmware, active slot, per-slot remap summary and library match) and `save <slot> <name>` (`--force` to overwrite)
 - [ ] Hardware test (Connect closed): save all 4 slots
-- [ ] Verify against GameSir Connect after it re-reads: decoded fields vs `vuex.json` `_RawProfile` / `KeyProfiles`, and raw bytes vs the `ReadProfileComplete` lines in `main.log` (first 64 bytes). A small `verify` script does both.
+- [ ] Verify against GameSir Connect after it re-reads: decoded fields vs `vuex.json` `_RawProfile` / `KeyProfiles`, and raw bytes vs the `[debug] ReadProfileComplete` lines in `main.log` (full blocks). `vuex.json` is read while Connect is open. A small `verify` script does both.
+- [ ] Settle the open hardware questions (PROTOCOL.md §10): controller-off behaviour, heartbeat, firmware reply bytes
 - [ ] Notes and commit. **Stop for review.**
 
 ## Step 3: Write path (CLI), carefully
 
-- [ ] Cyclone 2 `writeRange`, sending only the profile-write command. The denylist is enforced in the transport.
+- [ ] Cyclone 2 `writeRange`, sending only the profile-write command. The transport enforces the command allowlist and bounds (`idx` 1–4, `offset+len ≤ 680`, `len ≤ 58`).
 - [ ] Diff engine: saved bytes vs current block → minimal changed ranges
 - [ ] Automatic backup before every write (`backups/slot<N>-<timestamp>.json`)
 - [ ] Read back after writing; byte-for-byte verification
 - [ ] Refuse to load onto a different model; warn when the firmware differs
 - [ ] CLI `diff <name> <slot>`, `load <name> <slot>` with `--dry-run` (prints packets, sends nothing), `restore <slot>` (newest backup)
 - [ ] Dry-run test on slot 4; show output
-- [ ] **Ask before the first real write.** Then do a real load to slot 4, verify, restore, verify.
+- [ ] **Ask before the first real write.** Then do a real load to slot 4, verify, power-cycle the controller, verify again (persistence), restore, verify.
 - [ ] Notes and commit. **Stop for review.**
 
 ## Step 4: Electron app (UI only, no new protocol code)
