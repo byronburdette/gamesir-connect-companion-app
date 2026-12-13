@@ -44,7 +44,7 @@ All reports are **64 bytes including the report ID**. node-hid on Windows: `writ
 | `0x03` | out | WriteProfile | `0F 03 idx offHi offLo len data[len]` (len ≤ 58) | **write (step 3)** |
 | `0x06` | in | Ack | `10 06 00 …`; `10 06 01 …` = busy | write |
 | `0x09` | out | ReadFirmwareVersion | `0F 09` | info |
-| `0x0A` | in | ReadFirmwareVersionAck | ASCII digits at bytes 4–8 (controller fw) and 12–16 (dongle fw); `"346"` → `3.4.6` | info |
+| `0x0A` | in | ReadFirmwareVersionAck | ASCII digits interleaved with zeros: bytes 4–8 = controller fw, 12–16 = dongle fw. Real reply: `10 0a 30 00 33 00 34 00 36 00 30 00 31 00 32 00 31` → 3.4.6 / 1.2.1 | info |
 | `0x0B` | out | ReadCurrentProfile | `0F 0B` | info |
 | `0x0C` | in | ReadCurrentProfileAck | byte 2 = active slot (0 → treat as 1; 5 = Shift) | info |
 | `0xF2` | out | HeartBeat | `0F F2 00` (sent once on open, then every 1 s by Connect) | open |
@@ -149,6 +149,8 @@ The complete table (`ko` / `To`, main.js:12541–13092) and display names (`Bv`,
 ## 10. Open questions, settled on hardware in steps 2–3
 
 1. ~~What does reading look like when the controller is off?~~ **Answered:** the dongle re-enumerates as PID 0x0575, so nothing is opened at all (§2). Still to see on hardware: what happens if the controller goes to sleep *during* a read (expected: a TIMEOUT error).
-2. Is the heartbeat needed for short sessions? Plan: send one on open, as Connect does.
+2. Is the heartbeat needed for short sessions? We send one on open, as Connect does, and reads work. Not tested without it, and there's no reason to drop it.
 3. Do writes persist across a power cycle with no commit command? (step 3)
-4. Firmware version reply: confirm the byte positions (4–8, 12–16) on a real reply.
+4. ~~Firmware version reply byte positions~~ **Confirmed** on hardware (§3).
+
+**Step 2 hardware result (2026-12-13):** reads work exactly as documented. Gamepad reports (`0x12`) arrive between replies and are skipped. All 6 blocks matched GameSir Connect's own reads byte for byte, and the decoder matched `vuex.json` field for field.

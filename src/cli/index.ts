@@ -11,6 +11,7 @@ import { ProtocolError } from '../protocol/types'
 import type { PacketLog } from '../protocol/hid-transport'
 import { listProfiles, saveProfile, sanitizeFileName, writeJson } from '../library/library'
 import { appDataDir, dumpsDir, profilesDir } from '../library/paths'
+import { checkLibraryDir, loadSettings, requireLibraryDir, resolveLibraryDir, saveSettings } from '../library/settings'
 import {
   PROFILE_FORMAT,
   PROFILE_FORMAT_VERSION,
@@ -60,6 +61,10 @@ Usage: gscca <command> [options]
   verify [--dump FILE]      Compare the latest dump with GameSir Connect's main.log
                             and vuex.json (run with GameSir Connect open; files only)
   selftest                  Offline checks (decoder, hashing, file names); no hardware
+  library                   Show where the profile library is stored
+  library set <folder> [--copy]   Store profiles in <folder> (e.g. a Google Drive folder);
+                            --copy brings the current profiles along (originals are kept)
+  library reset             Go back to the default folder
 
 Options: --library DIR (profile folder), --json, --debug (print HID packets)
 Data folder: ${appDataDir()} (override with GSCCA_HOME)
@@ -144,7 +149,14 @@ async function cmdList(a: Args): Promise<void> {
     return
   }
 
-  const lib = await listProfiles(libraryDir(a))
+  const lib = await listProfiles(await libraryDir(a))
+  const seen = new Map<string, { name: string; count: number }>()
+  for (const e of lib.entries) {
+    const k = e.profile.name.trim().toLowerCase()
+    seen.set(k, { name: e.profile.name, count: (seen.get(k)?.count ?? 0) + 1 })
+  }
+  for (const { name, count } of seen.values())
+    if (count > 1) say(`⚠ ${count} profiles are named "${name}" (a sync conflict copy?). Rename or delete the extras.`)
   const result = await withController(found, async (t) => {
     const info = await driver.getInfo(t)
     const active = await driver.getActiveSlot(t)
@@ -180,14 +192,54 @@ async function cmdList(a: Args): Promise<void> {
   if (a.flags.json) console.log(JSON.stringify(json, null, 2))
 }
 
-function libraryDir(a: Args): string {
-  return typeof a.flags.library === 'string' ? a.flags.library : profilesDir()
+function libraryDir(a: Args): Promise<string> {
+  return requireLibraryDir(typeof a.flags.library === 'string' ? a.flags.library : undefined)
+}
+
+async function cmdLibrary(a: Args): Promise<void> {
+  const [sub, ...rest] = a.positional
+  if (!sub) {
+    const { dir, source } = await resolveLibraryDir(typeof a.flags.library === 'string' ? a.flags.library : undefined)
+    const { entries } = await listProfiles(dir).catch(() => ({ entries: [] }))
+    console.log(`Profile library: ${dir} (${source === 'default' ? 'default' : source === 'setting' ? 'custom' : '--library'})`)
+    console.log(`${entries.length} profile(s)`)
+    return
+  }
+  if (sub === 'reset') {
+    const s = await loadSettings()
+    delete s.libraryDir
+    await saveSettings(s)
+    console.log(`Profile library reset to the default: ${profilesDir()}`)
+    return
+  }
+  if (sub !== 'set' || !rest.length) usage('use "library", "library set <folder> [--copy]" or "library reset"')
+  const target = await checkLibraryDir(rest.join(' '))
+  const current = await resolveLibraryDir()
+  if (a.flags.copy && current.dir.toLowerCase() !== target.toLowerCase()) {
+    const from = await listProfiles(current.dir)
+    let copied = 0
+    let skipped = 0
+    for (const e of from.entries) {
+      try {
+        await saveProfile(target, e.profile)
+        copied++
+      } catch {
+        skipped++ // a profile with that name already exists there
+      }
+    }
+    console.log(`Copied ${copied} profile(s) from ${current.dir}${skipped ? ` (${skipped} skipped: same name already in the new folder)` : ''}. The originals were kept.`)
+  }
+  const s = await loadSettings()
+  s.libraryDir = target
+  await saveSettings(s)
+  console.log(`Profile library is now: ${target}`)
 }
 
 async function cmdSave(a: Args): Promise<void> {
   const [slot, ...nameParts] = a.positional
   const name = nameParts.join(' ').trim()
   if (!slot || !name) usage('save needs <slot> <name>')
+  const dir = await libraryDir(a) // fail before touching the controller if the library is unavailable
   const found = await requireController()
   const { driver } = found
   const b = driver.listBlocks().find((x) => x.kind === 'slot' && x.id === slot)
@@ -214,7 +266,7 @@ async function cmdSave(a: Args): Promise<void> {
     blocks: { slot: toHex(read.bytes), ...(read.shift ? { shift: toHex(read.shift) } : {}) },
     identityHash: slotHash(driver, read.bytes)
   }
-  const saved = await saveProfile(libraryDir(a), profile, { force: !!a.flags.force })
+  const saved = await saveProfile(dir, profile, { force: !!a.flags.force })
   console.log(`Saved slot ${b.id} as "${name}" → ${saved.file}`)
   console.log(`  ${summary(driver, read.dec)}`)
   if (read.shift) console.log('  This slot uses the Shift layer; the Shift block was stored with it.')
@@ -434,6 +486,8 @@ async function main(): Promise<void> {
       return cmdVerify(a)
     case 'selftest':
       return cmdSelftest(a)
+    case 'library':
+      return cmdLibrary(a)
     case 'help':
     case '--help':
     case '-h':
@@ -444,7 +498,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((e) => {
-  if (e instanceof ProtocolError) console.error(`✘ ${e.message}`)
-  else console.error(`✘ ${(e as Error).stack ?? e}`)
+  console.error(`✘ ${(e as Error).message ?? e}`)
+  if (process.argv.includes('--debug') && !(e instanceof ProtocolError)) console.error((e as Error).stack)
   process.exitCode = 1
 })

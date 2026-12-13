@@ -43,10 +43,11 @@ Requirements live in SPEC.md. This file tracks progress. Stop after each numbere
 - [x] Profile file format (display name, game, notes, origin: model/firmware/driver/format version, raw block data) and library I/O with file-name sanitizing
 - [x] CLI `list` (device status, firmware, active slot, per-slot remap summary and library match) and `save <slot> <name>` (`--force` to overwrite)
 - [x] Offline `gscca selftest` (guard, detection, file names, decoder on Connect's logged blocks, hash mask)
-- [ ] Hardware test (Connect closed): `gscca list`, `gscca dump`, save all 4 slots
-- [ ] Verify against GameSir Connect after it re-reads: decoded fields vs `vuex.json` `_RawProfile` / `KeyProfiles`, and raw bytes vs the `[debug] ReadProfileComplete` lines in `main.log` (full blocks). `vuex.json` is read while Connect is open. A small `verify` script does both.
-- [ ] Settle the open hardware questions (PROTOCOL.md §10): controller-off behaviour, heartbeat, firmware reply bytes
-- [ ] Notes and commit. **Stop for review.**
+- [x] Hardware test (Connect closed): `gscca list`, `gscca dump`, save all 4 slots (2026-12-13: firmware 3.4.6, dongle 1.2.1, active slot 1)
+- [x] Custom library location (user request): `gscca library set <folder> [--copy]`, per-machine `settings.json`, loud failure if the folder is unavailable, sync-conflict duplicate warning
+- [x] Verify against GameSir Connect after it re-reads: decoded fields vs `vuex.json` `_RawProfile` / `KeyProfiles`, and raw bytes vs the `[debug] ReadProfileComplete` lines in `main.log` (full blocks). `vuex.json` is read while Connect is open. A small `verify` script does both.
+- [x] Settle the open hardware questions (PROTOCOL.md §10): controller-off behaviour, firmware reply bytes. Result: all 6 blocks byte-identical to Connect's reads; all decoded fields identical to vuex.json for slots 1–4 and Shift.
+- [x] Notes and commit. **Stop for review.**
 
 ### Notes for future sessions (step 2)
 
@@ -73,7 +74,7 @@ Requirements live in SPEC.md. This file tracks progress. Stop after each numbere
 - [ ] Tailwind + shadcn/ui setup; theme from `nativeTheme` with a manual override (dark first)
 - [ ] Top bar: status (connected / not found / controller off / Connect running / unsupported model with VID/PID), firmware, Refresh; refresh on window focus
 - [ ] Slot cards (count from the driver): matched profile or "Unsaved / modified", key-cap remap summary, active marker, Save as… / Load profile…
-- [ ] Library panel: list, rename, duplicate, delete, import/export, Open library folder
+- [ ] Library panel: list, rename, duplicate, delete, import/export, Open library folder, **choose library folder** (e.g. Google Drive; uses `src/library/settings.ts`)
 - [ ] Assign by drag (dnd-kit) or click-then-click
 - [ ] Load flow: old → new preview, confirm, progress, read-back verify, result; "Restore previous" from the newest backup
 - [ ] Device actions disabled (stale data shown) while GameSir Connect is running
