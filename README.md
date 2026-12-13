@@ -10,15 +10,8 @@ GameSir Connect can only hold four profiles on the controller at a time. This ap
 
 ## Install
 
-There's no published download. You get the installer, `GameSir-Connect-Companion-Setup-<version>.exe`, in one of two ways:
-
-- **Build it yourself:** follow "Building from source" below; `npm run dist` puts it in the `release` folder.
-- **From someone who built it:** for example, a copy shared with you directly.
-
-Then:
-
-1. Run the installer.
-2. **If the installer came from the internet** (a download, email or chat), Windows SmartScreen will probably warn you ("Windows protected your PC"), because the installer isn't code-signed. Click **More info**, then **Run anyway**, but only if you trust whoever built it. An installer you built on your own PC doesn't trigger this warning.
+1. Download `GameSir-Connect-Companion-Setup-<version>.exe` from the [latest release](https://github.com/byronburdette/gamesir-connect-companion-app/releases/latest) and run it. (Or build it yourself: see "Building from source" below.)
+2. **Windows SmartScreen will probably warn you** ("Windows protected your PC"), because the installer isn't code-signed. Click **More info**, then **Run anyway**. An installer you build on your own PC doesn't trigger this warning.
 3. Choose where to install it. The installer adds a Start menu entry and a desktop shortcut.
 
 To uninstall, use **Settings → Apps** (or the Uninstall program in the install folder). Your profile library and settings are left alone.

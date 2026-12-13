@@ -47,6 +47,11 @@
     "vite": "^8.4.2"
   },
   "author": "GameSir Connect Companion App contributors",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/byronburdette/gamesir-connect-companion-app.git"
+  },
+  "homepage": "https://github.com/byronburdette/gamesir-connect-companion-app",
   "build": {
     "appId": "app.gscca.companion",
     "productName": "GameSir Connect Companion App",
