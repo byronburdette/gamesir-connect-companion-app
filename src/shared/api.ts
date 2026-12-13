@@ -14,6 +14,17 @@ export interface RemapView {
 
 export type DeviceStatus = 'loading' | 'not_found' | 'asleep' | 'ready' | 'connect_running' | 'unsupported' | 'error'
 
+export interface UpdateView {
+  /** unsupported: a development run, which never updates itself. */
+  status: 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'error' | 'unsupported'
+  /** This app's version. */
+  current: string
+  /** The newer version being downloaded or ready to install. */
+  version?: string
+  percent?: number
+  error?: string
+}
+
 export interface DeviceView {
   status: DeviceStatus
   model?: string
@@ -99,6 +110,8 @@ export interface AppState {
   connectRunning: 'yes' | 'no' | 'unknown'
   /** GameSir Connect was found on this PC, so it can be opened from here. */
   connectInstalled: boolean
+  /** Self-update status (installed copies only). */
+  update: UpdateView
   device: DeviceView
   slots: SlotView[] | null
   shift: ShiftView | null
@@ -211,6 +224,9 @@ export interface GsccaApi {
   exportProfile(id: string): Promise<Result<string | null>>
   openLibraryFolder(): Promise<void>
   openGameSirConnect(): Promise<Result<void>>
+  checkForUpdates(): Promise<void>
+  /** Restart into the downloaded update (waits for any controller operation to finish). */
+  installUpdate(): Promise<Result<void>>
   chooseLibraryFolder(copyExisting: boolean): Promise<Result<string | null>>
   resetLibraryFolder(): Promise<Result<string>>
 

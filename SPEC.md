@@ -61,6 +61,10 @@ GameSir Connect also supports the Tarantula Pro, Super Nova / Nova Pro, Tegenari
 - **Loading flow:** before anything is written, show what will change (old remap summary → new). Then confirm, write with a progress indicator, read the slot back to verify, and report success or failure. Back up the slot's previous contents automatically (`<library>/backups/slot<N>-<timestamp>.json`), and keep a "Restore previous" option for the last change. "Restore previous" survives app restarts: it uses the newest backup for that slot.
 - Show remaps in plain button names (A/B/X/Y, LB/RB, LT/RT, back buttons L4/R4, keyboard keys), not internal codes like CRO/CIR/FL1/KB_LCTRL. The mapping list is in the app's code and in `vuex.json` (`MappingList`, `CanMappingKeys`).
 
+## Updates
+
+Installed copies update themselves from the GitHub releases (`electron-updater`, decided 2026-12-13): check on launch and every 6 hours, download in the background, then offer **Restart to update** in the top bar (and in Settings, with the version and "Check for updates"). An ignored update installs when the app quits. Restarting goes through the operation queue, so it never cuts a controller write short. Development runs never update. Updates aren't code-signed; electron-updater checks each download against the SHA-512 in the release's `latest.yml`. Each release must therefore upload `latest.yml` and the `.blockmap` alongside the installer.
+
 ## Shift layers
 
 The controller has **one** Shift layer, shared by all 4 slots (PROTOCOL.md §7). A slot uses it when one of its buttons is mapped to Shift: while that button is held, the whole Shift layer replaces the slot (buttons the Shift layer doesn't remap act as themselves, **not** as the slot's remaps). GameSir Connect treats this layer as global. This app treats it as **part of a profile**, because a Shift setup only makes sense for the game it was made for.

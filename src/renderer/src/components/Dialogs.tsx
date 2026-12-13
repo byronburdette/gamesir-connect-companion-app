@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowDown, CheckCircle2, FolderOpen, Layers, Loader2, Monitor, Moon, Sun, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowDown, CheckCircle2, FolderOpen, Layers, Loader2, Monitor, Moon, RefreshCw, Sun, XCircle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AppState, PlanView, ProfileView, SlotView, ThemeSetting, WriteOutcome, WriteSourceRef } from '../../../shared/api'
 import { cn } from '@/lib/utils'
@@ -509,10 +509,53 @@ export function SettingsDialog({ open, s, onClose, onToast }: { open: boolean; s
           </div>
         </div>
         )}
+        <UpdateSection s={s} />
         <p className="border-t pt-3 text-[11px] text-muted-foreground">
           GameSir Connect Companion App · unofficial, not affiliated with GameSir. Remaps are edited in GameSir Connect; this app saves and loads slots.
         </p>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function UpdateSection({ s }: { s: AppState }) {
+  const u = s.update
+  const line =
+    u.status === 'unsupported'
+      ? 'Development copy: updates only apply to the installed app.'
+      : u.status === 'checking'
+        ? 'Checking for updates…'
+        : u.status === 'none'
+          ? 'You have the latest version.'
+          : u.status === 'downloading'
+            ? `Downloading version ${u.version}… ${u.percent ?? 0}%`
+            : u.status === 'ready'
+              ? `Version ${u.version} is ready. It installs when you restart the app.`
+              : u.status === 'error'
+                ? `Couldn’t check for updates (${u.error}).`
+                : 'Updates are checked when the app starts.'
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label>Updates</Label>
+      <p className="text-xs text-muted-foreground">
+        Version {u.current || '?'}. {line}
+      </p>
+      <div className="flex gap-2">
+        {u.status === 'ready' ? (
+          <Button size="sm" onClick={() => window.gscca.installUpdate()} disabled={s.busy}>
+            <RefreshCw /> Restart to update
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => window.gscca.checkForUpdates()}
+            disabled={u.status === 'unsupported' || u.status === 'checking' || u.status === 'downloading'}
+          >
+            Check for updates
+          </Button>
+        )}
+      </div>
+    </div>
   )
 }

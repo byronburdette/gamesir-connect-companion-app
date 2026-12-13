@@ -1,4 +1,4 @@
-import { AlertTriangle, BatteryWarning, ExternalLink, Gamepad2, Loader2, Plug, RefreshCw, Settings, Unplug, XCircle } from 'lucide-react'
+import { AlertTriangle, BatteryWarning, Download, ExternalLink, Gamepad2, Loader2, Plug, RefreshCw, Settings, Unplug, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import type { AppState } from '../../../shared/api'
 import { Badge } from './ui/badge'
@@ -79,6 +79,20 @@ export function TopBar({ s, onSettings }: { s: AppState; onSettings: () => void 
         )}
         {d.status === 'ready' && d.tested === false && <Badge variant="info">Untested model · read-only</Badge>}
         <div className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap">
+          {s.update.status === 'ready' && (
+            <Tip content={`Version ${s.update.version} is downloaded. Restart now to install it, or it installs when you close the app.`}>
+              <Button
+                size="sm"
+                disabled={s.busy}
+                onClick={async () => {
+                  const r = await window.gscca.installUpdate()
+                  if (!r.ok) toast.error(r.error)
+                }}
+              >
+                <Download /> Restart to update
+              </Button>
+            </Tip>
+          )}
           {s.connectInstalled && (
             <Tip
               content={

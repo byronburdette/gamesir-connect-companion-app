@@ -14,6 +14,8 @@ GameSir Connect can only hold four profiles on the controller at a time. This ap
 2. **Windows SmartScreen will probably warn you** ("Windows protected your PC"), because the installer isn't code-signed. Click **More info**, then **Run anyway**. An installer you build on your own PC doesn't trigger this warning.
 3. Choose where to install it. The installer adds a Start menu entry and a desktop shortcut.
 
+**Updates:** from version 0.1.2 on, the app checks GitHub for a newer version when it starts and downloads it in the background. A **Restart to update** button then appears in the top bar; if you don't click it, the update installs when you close the app. You can also check from Settings. (Version 0.1.1 and earlier don't update themselves: install 0.1.2 by hand once.)
+
 To uninstall, use **Settings → Apps** (or the Uninstall program in the install folder). Your profile library and settings are left alone.
 
 ## Using it

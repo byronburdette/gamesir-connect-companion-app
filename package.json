@@ -13,9 +13,10 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "npm run build:test && gscca.cmd selftest",
     "build:test": "npm run build:cli",
-    "dist": "npm run build && electron-builder --win nsis"
+    "dist": "npm run build && electron-builder --win nsis --publish never"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "node-hid": "^3.4.0"
   },
   "devDependencies": {
@@ -94,6 +95,13 @@
       "shortcutName": "GameSir Connect Companion",
       "uninstallDisplayName": "GameSir Connect Companion App",
       "artifactName": "GameSir-Connect-Companion-Setup-${version}.${ext}"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "byronburdette",
+        "repo": "gamesir-connect-companion-app"
+      }
+    ]
   }
 }

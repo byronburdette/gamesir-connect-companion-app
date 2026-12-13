@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, nativeTheme } from 'electron'
 import { join } from 'node:path'
 import { appDataDir } from '../library/paths'
 import { AppService } from './service'
+import { startUpdater } from './updater'
 import { IPC, type ApiMethod, type AppState } from '../shared/api'
 
 app.setPath('userData', appDataDir())
@@ -79,6 +80,7 @@ function createWindow(): void {
 
 app.whenReady().then(async () => {
   await service.init()
+  service.attachUpdater(startUpdater)
   applyTheme()
   createWindow()
   // The window shows a loading state right away; the first scan/read happens in the background.

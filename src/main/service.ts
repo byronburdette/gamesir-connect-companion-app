@@ -9,6 +9,7 @@ import { DRIVERS, getDriver, scan, withController, type FoundController, type Sc
 import type { DecodedBlock, Driver, Remap } from '../protocol/types'
 import { ProtocolError } from '../protocol/types'
 import { findGameSirConnect } from '../protocol/connect-process'
+import type { Updater } from './updater'
 import { differsOnlyInMask, fromHex, slotHash, toHex, validateProfile, PROFILE_FORMAT, PROFILE_FORMAT_VERSION, type ProfileFile } from '../library/profile'
 import { listProfiles, sanitizeFileName, saveProfile, writeJson, type LibraryEntry } from '../library/library'
 import { checkLibraryDir, loadSettings, resolveLibraryDir, saveSettings } from '../library/settings'
@@ -38,7 +39,8 @@ import type {
   WriteOptionsView,
   WriteOutcome,
   WriteProgress,
-  WriteSourceRef
+  WriteSourceRef,
+  UpdateView
 } from '../shared/api'
 
 const SLOT_REREAD_MS = 60_000
@@ -98,9 +100,11 @@ export class AppService {
   private watchTimer?: ReturnType<typeof setInterval>
   private lastScanKey = ''
   private connectPath: string | undefined
+  private updater: Updater | undefined
   private state: AppState = {
     connectRunning: 'no',
     connectInstalled: false,
+    update: { status: 'idle', current: '' },
     device: { status: 'loading' },
     slots: null,
     shift: null,
@@ -832,6 +836,32 @@ export class AppService {
     })
   }
 
+  /** Hook up self-update: the updater reports its status here, and the API drives it. */
+  attachUpdater(start: (onChange: (u: UpdateView) => void) => Updater | undefined): void {
+    this.updater = start((u) => {
+      this.state.update = u
+      this.publish()
+    })
+  }
+
+  async checkForUpdates(): Promise<void> {
+    await this.updater?.check()
+  }
+
+  /** Restart into the update, from the queue so it never cuts a controller write short. */
+  installUpdate(): Promise<Result<void>> {
+    return this.exclusive(async () => {
+      try {
+        if (!this.updater || this.state.update.status !== 'ready') throw new Error('No update is ready to install.')
+        this.dispose()
+        this.updater.install()
+        return ok(undefined)
+      } catch (e) {
+        return fail(e)
+      }
+    })
+  }
+
   /**
    * Launch GameSir Connect (to edit remaps). Runs in the queue so it never starts during a
    * controller operation, and marks Connect as running at once so nothing opens the device after.
@@ -914,6 +944,8 @@ export class AppService {
       exportProfile: (i) => this.exportProfile(i),
       openLibraryFolder: () => this.openLibraryFolder(),
       openGameSirConnect: () => this.openGameSirConnect(),
+      checkForUpdates: () => this.checkForUpdates(),
+      installUpdate: () => this.installUpdate(),
       chooseLibraryFolder: (c) => this.chooseLibraryFolder(c),
       resetLibraryFolder: () => this.resetLibraryFolder(),
       setTheme: (t) => this.setTheme(t),
