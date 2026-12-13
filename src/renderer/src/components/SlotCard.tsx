@@ -1,5 +1,5 @@
 import { useDroppable } from '@dnd-kit/core'
-import { ChevronDown, Download, History, MoreHorizontal, Save, Star, Vibrate } from 'lucide-react'
+import { ChevronDown, Download, History, Layers, MoreHorizontal, Save, Star, Vibrate } from 'lucide-react'
 import type { ProfileView, SlotView } from '../../../shared/api'
 import { cn } from '@/lib/utils'
 import { fmtDate } from '@/lib/state'
@@ -63,6 +63,27 @@ export function SlotCard(p: Props) {
               </span>
             ) : (
               <span className="text-[15px] font-semibold text-warning">Unsaved / modified</span>
+            )}
+            {slot.shiftFit === 'own' && (
+              <Tip content="This slot uses Shift, and its profile’s own Shift layer is the one loaded on the controller.">
+                <Badge variant="success">
+                  <Layers /> Shift
+                </Badge>
+              </Tip>
+            )}
+            {slot.shiftFit === 'other' && (
+              <Tip content="This slot’s profile has its own Shift layer, but a different one is loaded, so its Shift button does someone else’s actions. Load its layer from the Shift layer card, or turn on Auto-swap.">
+                <Badge variant="warning">
+                  <Layers /> {slot.shiftOtherName ? `Shift: ${slot.shiftOtherName}’s` : 'Shift: another layer'}
+                </Badge>
+              </Tip>
+            )}
+            {slot.shiftFit === 'unsaved' && (
+              <Tip content="This slot uses Shift, but its profile was saved without a Shift layer. Save the slot again (Save as…, replace) to keep the current Shift layer with it.">
+                <Badge variant="warning">
+                  <Layers /> Shift not saved
+                </Badge>
+              </Tip>
             )}
             {slot.match?.vibrationDiffers && (
               <Tip content="Same profile, but the vibration strength was changed on the controller (hotkey). Loading the profile would reset it.">

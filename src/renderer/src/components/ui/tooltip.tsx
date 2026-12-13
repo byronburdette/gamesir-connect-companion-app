@@ -4,7 +4,17 @@ import { cn } from '@/lib/utils'
 
 export const TooltipProvider = TooltipPrimitive.Provider
 
-export function Tip({ content, children, side = 'top' }: { content: React.ReactNode; children: React.ReactNode; side?: 'top' | 'bottom' | 'left' | 'right' }) {
+export function Tip({
+  content,
+  children,
+  side = 'top',
+  className
+}: {
+  content: React.ReactNode
+  children: React.ReactNode
+  side?: 'top' | 'bottom' | 'left' | 'right'
+  className?: string
+}) {
   if (!content) return <>{children}</>
   return (
     <TooltipPrimitive.Root>
@@ -13,7 +23,7 @@ export function Tip({ content, children, side = 'top' }: { content: React.ReactN
         <TooltipPrimitive.Content
           side={side}
           sideOffset={6}
-          className={cn('z-50 max-w-72 rounded-md bg-foreground px-2 py-1 text-xs text-background shadow-lg')}
+          className={cn('z-50 max-w-72 rounded-md bg-foreground px-2 py-1 text-xs text-background shadow-lg', className)}
         >
           {content}
         </TooltipPrimitive.Content>

@@ -22,6 +22,7 @@ const api: GsccaApi = {
   chooseLibraryFolder: call('chooseLibraryFolder') as GsccaApi['chooseLibraryFolder'],
   resetLibraryFolder: call('resetLibraryFolder') as GsccaApi['resetLibraryFolder'],
   setTheme: call('setTheme') as GsccaApi['setTheme'],
+  setAutoShift: call('setAutoShift') as GsccaApi['setAutoShift'],
   onState(cb) {
     const h = (_: IpcRendererEvent, s: AppState) => cb(s)
     ipcRenderer.on(IPC.state, h)

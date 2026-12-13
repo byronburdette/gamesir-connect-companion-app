@@ -105,12 +105,20 @@ Requirements live in SPEC.md. This file tracks progress. Stop after each numbere
 Shift layers (SPEC.md "Shift layers"; PROTOCOL.md §7):
 - [x] Protocol: Shift = button mapped to 231; Fun_Data shift_en is the stick/D-pad swap (decoder fixed). Guard and `writeSlot` accept the Shift block (idx 5, bounded); backups `shift-<ts>.json`; `gscca restore shift`
 - [x] Hardware test (2026-12-13): the Shift layer fully replaces the slot while held (no fallback), a Shift write takes effect immediately, and it persists across a power cycle. Restored afterwards
-- [ ] Profiles: `saveSlot` stores `blocks.shift` when the slot maps a button to Shift (re-save existing profiles that use Shift); profile view shows the Shift remaps
-- [ ] Load dialog: explicit "Also load its Shift layer" choice with a Shift preview, naming other slots that use Shift
-- [ ] Shift card: whose Shift layer is loaded (hash match), its remaps, which slots use it; drop or click-to-assign a profile to hot-swap only its Shift layer; Restore previous
-- [ ] Slot cards: a "Shift layer: X's" note when a slot's profile doesn't own the loaded Shift layer
-- [ ] CLI: `load-shift <name>`; `list` shows the Shift layer and its match
-- [ ] Selftest: Shift detection from 231 mappings; the stick/D-pad note
+- [x] Profiles: `saveSlot` stores `blocks.shift` when the slot maps a button to Shift; profile view shows the Shift remaps (badge tooltip) and flags profiles saved without one
+- [x] Load dialog: explicit "Also load its Shift layer" choice (ticked by default) with a Shift preview, naming other slots that use Shift
+- [x] Shift card: whose Shift layer is loaded (exact match), its remaps, which slots use it; drop or click-to-assign a profile to hot-swap only its Shift layer; Restore previous
+- [x] Slot cards: Shift badge (own / another layer / not saved)
+- [x] CLI: `load-shift <name>`; `load` needs `--shift` or `--no-shift` for a profile with a Shift layer; `list` shows the Shift layer, its owner and each slot's fit
+- [x] Selftest: Shift detection from 231 mappings; the stick/D-pad note; no-Shift profile refused as a Shift source
+- [x] Auto-swap switch (user request): built with the tooltip, but **locked off** after hardware tests showed that watching the slot suspends Shift (PROTOCOL.md §7 "App mode"). Needs a decision on what to try next
+
+**Notes for future sessions (Shift layers, 2026-12-13):**
+- Verified on hardware through the UI (slot 4 + Shift layer only, everything restored afterwards): load with "Also load its Shift layer" (slot unchanged, Shift written + backed up), Shift card Restore previous, drag onto the Shift card (dialog), drag of a profile without a Shift layer (notice, no dialog), slot badge amber → green.
+- Auto-swap tests: the app swapped correctly on slot change (with a backup of the unsaved layer it replaced), but Shift itself became unreliable while the app polled. The probes (open-only, heartbeat-only, query-only, passive listening) and the guided test window are dev scripts in the session scratchpad, not in the repo; the results table is in PROTOCOL.md §7.
+- `writeSlot` takes `savedElsewhere`: it skips the backup only when the current contents are byte-identical to a library profile's block (used by auto-swap so swaps don't fill the backups folder).
+- `withController(found, fn, log, { prepare: false })` opens without the heartbeat.
+- Settings load strips a UTF-8 BOM (PowerShell 5 / Notepad add one).
 
 Polish and packaging:
 - [ ] Errors: dongle unplugged, controller asleep, write interrupted part-way (offer restore from backup)

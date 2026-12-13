@@ -1,8 +1,10 @@
-import { AlertTriangle, ArrowDown, CheckCircle2, FolderOpen, Loader2, Monitor, Moon, Sun, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowDown, CheckCircle2, FolderOpen, Layers, Loader2, Monitor, Moon, Sun, XCircle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AppState, PlanView, ProfileView, SlotView, ThemeSetting, WriteOutcome, WriteSourceRef } from '../../../shared/api'
 import { cn } from '@/lib/utils'
 import { useProgress } from '@/lib/state'
+import { AutoShiftHelp } from '@/lib/shift'
+import { Switch } from './ui/switch'
 import { RemapList } from './Remaps'
 import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog'
@@ -106,16 +108,37 @@ export function SaveDialog({ slot, onClose, onSaved }: { slot: SlotView | null; 
 // ---------- Load / restore ----------
 
 export interface WriteRequest {
+  /** A slot id, or 'shift' for the Shift layer alone. */
   slot: string
   slotLabel: string
   source: WriteSourceRef
 }
+
+function Section({ title, tone, children }: { title: string; tone: 'now' | 'after'; children: React.ReactNode }) {
+  return (
+    <div className={cn('rounded-lg border p-2.5', tone === 'now' ? 'bg-muted/40' : 'border-primary/40 bg-primary-soft/40')}>
+      <div className={cn('mb-1.5 text-[11px] font-semibold uppercase tracking-wide', tone === 'now' ? 'text-muted-foreground' : 'text-primary')}>{title}</div>
+      {children}
+    </div>
+  )
+}
+
+function Warn({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex gap-2 rounded-md bg-warning/12 p-2 text-xs text-warning">
+      <AlertTriangle className="mt-px size-3.5 shrink-0" /> <div>{children}</div>
+    </div>
+  )
+}
+
+const userList = (us: { label: string; name?: string }[]) => us.map((u) => (u.name ? `${u.label} (${u.name})` : u.label)).join(', ')
 
 export function WriteDialog({ req, names, onClose }: { req: WriteRequest | null; names: Record<string, string>; onClose: () => void }) {
   const [plan, setPlan] = useState<PlanView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [phase, setPhase] = useState<'planning' | 'review' | 'writing' | 'done'>('planning')
   const [outcome, setOutcome] = useState<WriteOutcome | null>(null)
+  const [withShift, setWithShift] = useState(true)
   const progress = useProgress()
 
   useEffect(() => {
@@ -123,6 +146,7 @@ export function WriteDialog({ req, names, onClose }: { req: WriteRequest | null;
     setPlan(null)
     setError(null)
     setOutcome(null)
+    setWithShift(true)
     setPhase('planning')
     let alive = true
     window.gscca.planWrite(req.slot, req.source).then((r) => {
@@ -139,53 +163,93 @@ export function WriteDialog({ req, names, onClose }: { req: WriteRequest | null;
   const write = async () => {
     if (!req) return
     setPhase('writing')
-    const r = await window.gscca.executeWrite(req.slot, req.source)
+    const r = await window.gscca.executeWrite(req.slot, req.source, { withShift: !!plan?.shift && withShift })
     setOutcome(r)
     setPhase('done')
   }
 
   const isRestore = req?.source.kind === 'restore'
+  const isShift = req?.slot === 'shift'
   const pct = progress && progress.total ? Math.round((progress.done / progress.total) * 100) : 0
-  const phaseLabel = { backup: 'Backing up the slot…', write: 'Writing…', verify: 'Reading back to verify…' }
+  const what = progress?.block === 'shift' ? 'the Shift layer' : 'the slot'
+  const phaseLabel = { backup: `Backing up ${what}…`, write: `Writing ${what}…`, verify: `Reading ${what} back to verify…` }
+  const shiftWrites = !!plan?.shift && withShift && !plan.shift.noop
+  const nothingToDo = !!plan && plan.noop && !shiftWrites
+  const title = isShift ? (isRestore ? 'Restore the Shift layer' : 'Load a Shift layer') : `${isRestore ? 'Restore' : 'Load into'} ${req?.slotLabel}`
+  const action = isShift ? (isRestore ? 'Restore Shift layer' : 'Load Shift layer') : `${isRestore ? 'Restore' : 'Load'} into ${req?.slotLabel}`
 
   return (
     <Dialog open={!!req} onOpenChange={(o) => !o && phase !== 'writing' && onClose()}>
       <DialogContent className="max-w-lg" hideClose={phase === 'writing'} onEscapeKeyDown={(e) => phase === 'writing' && e.preventDefault()} onPointerDownOutside={(e) => phase === 'writing' && e.preventDefault()}>
         <DialogHeader>
-          <DialogTitle>
-            {isRestore ? 'Restore' : 'Load into'} {req?.slotLabel}
-          </DialogTitle>
-          <DialogDescription>{plan ? `${req?.slotLabel} ← ${plan.sourceLabel}` : 'Reading the slot…'}</DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{plan ? `${isShift ? 'Shift layer' : req?.slotLabel} ← ${plan.sourceLabel}` : `Reading ${isShift ? 'the Shift layer' : 'the slot'}…`}</DialogDescription>
         </DialogHeader>
 
         {phase === 'planning' && (
           <div className="flex items-center gap-2 py-6 text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" /> Reading the current slot to see what would change…
+            <Loader2 className="size-4 animate-spin" /> Reading the controller to see what would change…
           </div>
         )}
         {error && <ErrorBox>{error}</ErrorBox>}
 
         {plan && phase !== 'done' && (
-          <div className="flex flex-col gap-2">
-            <div className="rounded-lg border bg-muted/40 p-2.5">
-              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Now</div>
+          <div className="flex max-h-[60vh] flex-col gap-2 overflow-y-auto pr-1">
+            <Section title={isShift ? 'Shift layer now' : 'Now'} tone="now">
               <RemapList remaps={plan.before} names={names} />
-            </div>
-            <ArrowDown className="mx-auto size-4 text-muted-foreground" />
-            <div className="rounded-lg border border-primary/40 bg-primary-soft/40 p-2.5">
-              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-primary">After</div>
+            </Section>
+            <ArrowDown className="mx-auto size-4 shrink-0 text-muted-foreground" />
+            <Section title={isShift ? 'Shift layer after' : 'After'} tone="after">
               <RemapList remaps={plan.after} names={names} />
               {plan.afterNotes.length > 0 && <div className="mt-1.5 text-[11px] text-muted-foreground">{plan.afterNotes.join(' · ')}</div>}
-            </div>
+            </Section>
             {plan.warnings.map((w) => (
-              <div key={w} className="flex gap-2 rounded-md bg-warning/12 p-2 text-xs text-warning">
-                <AlertTriangle className="mt-px size-3.5 shrink-0" /> {w}
-              </div>
+              <Warn key={w}>{w}</Warn>
             ))}
+            {isShift && plan.shiftUsers && (
+              <p className="text-xs text-muted-foreground">
+                {plan.shiftUsers.length
+                  ? `Slots that use Shift, and will use this layer: ${userList(plan.shiftUsers)}.`
+                  : 'No slot uses Shift right now, so this changes nothing until a slot maps a button to Shift.'}
+              </p>
+            )}
+            {plan.shift && (
+              <div className="flex flex-col gap-2 rounded-lg border p-2.5">
+                <label className="flex items-start gap-2 text-[13px] font-medium">
+                  <Checkbox className="mt-0.5" checked={withShift} disabled={phase !== 'review'} onCheckedChange={(v) => setWithShift(v === true)} />
+                  <span>
+                    <Layers className="mr-1 inline size-3.5 text-primary" />
+                    Also load its Shift layer
+                    <span className="block text-xs font-normal text-muted-foreground">
+                      This profile was saved with its own Shift layer. The controller has one Shift layer for all slots.
+                    </span>
+                  </span>
+                </label>
+                {withShift &&
+                  (plan.shift.noop ? (
+                    <p className="text-xs text-muted-foreground">Its Shift layer is already loaded.</p>
+                  ) : (
+                    <>
+                      <Section title="Shift layer now" tone="now">
+                        <RemapList remaps={plan.shift.before} names={names} />
+                      </Section>
+                      <Section title="Shift layer after" tone="after">
+                        <RemapList remaps={plan.shift.after} names={names} />
+                      </Section>
+                      {plan.shift.otherUsers.length > 0 && (
+                        <Warn>
+                          Also uses Shift: {userList(plan.shift.otherUsers)}. While this layer is loaded, the Shift button there does this profile’s Shift actions.
+                        </Warn>
+                      )}
+                    </>
+                  ))}
+                {!withShift && <p className="text-xs text-muted-foreground">The controller keeps its current Shift layer; this profile’s Shift button will use that one.</p>}
+              </div>
+            )}
             <p className="text-xs text-muted-foreground">
-              {plan.noop
-                ? 'The slot already holds exactly this. Nothing needs to be written.'
-                : `${plan.bytesChanged} byte(s) will change. The slot is backed up to the library first, then read back and checked byte for byte.`}
+              {nothingToDo
+                ? `${isShift ? 'The Shift layer' : 'The slot'} already holds exactly this. Nothing needs to be written.`
+                : `${plan.noop ? 'The slot is unchanged. ' : `${plan.bytesChanged} byte(s) will change. `}Everything written is backed up to the library first, then read back and checked byte for byte.`}
             </p>
           </div>
         )}
@@ -204,13 +268,17 @@ export function WriteDialog({ req, names, onClose }: { req: WriteRequest | null;
             {outcome.ok ? <CheckCircle2 className="mt-px size-4 shrink-0" /> : <XCircle className="mt-px size-4 shrink-0" />}
             <div className="flex flex-col gap-1">
               <span className="font-medium">{outcome.message}</span>
-              {outcome.backupFile && <span className="break-all text-xs text-muted-foreground">Previous contents backed up to {outcome.backupFile}</span>}
+              {outcome.backupFiles.map((f) => (
+                <span key={f} className="break-all text-xs text-muted-foreground">
+                  Previous contents backed up to {f}
+                </span>
+              ))}
             </div>
           </div>
         )}
 
         <DialogFooter>
-          {phase === 'done' || error || plan?.noop ? (
+          {phase === 'done' || error || nothingToDo ? (
             <Button onClick={onClose}>Close</Button>
           ) : (
             <>
@@ -219,7 +287,7 @@ export function WriteDialog({ req, names, onClose }: { req: WriteRequest | null;
               </Button>
               <Button onClick={write} disabled={!plan || phase !== 'review'}>
                 {phase === 'writing' && <Loader2 className="animate-spin" />}
-                {isRestore ? 'Restore' : 'Load'} into {req?.slotLabel}
+                {action}
               </Button>
             </>
           )}
@@ -345,7 +413,7 @@ export function SettingsDialog({ open, s, onClose, onToast }: { open: boolean; s
   }
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-h-[92vh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
         </DialogHeader>
@@ -391,6 +459,20 @@ export function SettingsDialog({ open, s, onClose, onToast }: { open: boolean; s
                 Use default
               </Button>
             )}
+          </div>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-2">
+            <Switch
+              checked={s.autoShift}
+              disabled={!s.autoShiftAvailable && !s.autoShift}
+              onChange={(v) => window.gscca.setAutoShift(v)}
+              label="Auto-swap the Shift layer when the slot changes"
+            />
+            <Label>Auto-swap the Shift layer when you switch slots</Label>
+          </div>
+          <div className="rounded-md border bg-muted/40 p-2.5 text-xs text-muted-foreground [&_.font-semibold]:text-foreground">
+            <AutoShiftHelp available={s.autoShiftAvailable} />
           </div>
         </div>
         <p className="border-t pt-3 text-[11px] text-muted-foreground">

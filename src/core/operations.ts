@@ -1,6 +1,7 @@
 // Load and restore operations shared by the CLI and the Electron app (no Electron imports).
 // Order for every write: read current → back up to the library folder → write changed ranges →
-// read back → compare all bytes. No backup, no write.
+// read back → compare all bytes. No backup, no write: the only exception is when the caller shows
+// the current contents are already saved byte for byte in a library profile (Shift auto-swap).
 
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
@@ -102,6 +103,12 @@ export function sourceFromProfile(p: ProfileFile): WriteSource {
   return { label: `profile "${p.name}"`, model: p.origin.model, firmware: p.origin.firmware, bytes: fromHex(p.blocks.slot) }
 }
 
+/** A profile's own Shift layer (SPEC.md "Shift layers"). */
+export function sourceFromProfileShift(p: ProfileFile): WriteSource {
+  if (!p.blocks.shift) throw new ProtocolError(`Profile "${p.name}" has no Shift layer saved with it.`, 'REFUSED')
+  return { label: `the Shift layer of profile "${p.name}"`, model: p.origin.model, firmware: p.origin.firmware, bytes: fromHex(p.blocks.shift) }
+}
+
 export function sourceFromBackup(b: BackupFile): WriteSource {
   return { label: `backup from ${b.createdAt}`, model: b.model, firmware: b.firmware, bytes: fromHex(b.blocks.slot) }
 }
@@ -136,6 +143,8 @@ export async function planWrite(found: FoundController, slot: string, src: Write
 export interface WriteResult {
   plan: WritePlan
   backupFile?: string
+  /** Set instead of backupFile when no backup was needed: where the previous contents are already saved. */
+  alreadySavedAs?: string
   written: boolean
 }
 
@@ -146,6 +155,11 @@ export interface WriteOptions {
   allowUntested?: boolean
   onProgress?: (phase: 'backup' | 'write' | 'verify', done: number, total: number) => void
   log?: PacketLog
+  /**
+   * Skip the backup when this returns a description of where the current contents are already
+   * saved byte for byte (e.g. 'profile "Elden Ring"'). Anything else is backed up as usual.
+   */
+  savedElsewhere?: (current: Uint8Array) => string | undefined
 }
 
 /**
@@ -162,7 +176,8 @@ export async function writeSlot(found: FoundController, slot: string, src: Write
     if (!p.ranges.length) return { plan: p, written: false }
 
     opts.onProgress?.('backup', 0, 1)
-    const backupFile = await writeBackup(opts.libraryDir, {
+    const alreadySavedAs = opts.savedElsewhere?.(p.current)
+    const backupFile = alreadySavedAs ? undefined : await writeBackup(opts.libraryDir, {
       model: driver.id,
       driverVersion: driver.driverVersion,
       firmware: p.info.firmware,
@@ -183,7 +198,7 @@ export async function writeSlot(found: FoundController, slot: string, src: Write
       }
     } catch (e) {
       throw new ProtocolError(
-        `Writing was interrupted after ${done} of ${total} bytes: ${(e as Error).message}. The slot may be partly changed; its previous contents are in ${backupFile} (use restore).`,
+        `Writing was interrupted after ${done} of ${total} bytes: ${(e as Error).message}. The block may be partly changed; its previous contents are in ${backupFile ?? alreadySavedAs} (use restore).`,
         e instanceof ProtocolError ? e.code : 'BAD_REPLY'
       )
     }
@@ -193,9 +208,9 @@ export async function writeSlot(found: FoundController, slot: string, src: Write
     for (let i = 0; i < after.length; i++) if (after[i] !== p.target[i]) bad.push(i)
     if (bad.length)
       throw new ProtocolError(
-        `Read-back check FAILED: ${bad.length} byte(s) differ (first at 0x${bad[0].toString(16)}). Previous contents: ${backupFile}`,
+        `Read-back check FAILED: ${bad.length} byte(s) differ (first at 0x${bad[0].toString(16)}). Previous contents: ${backupFile ?? alreadySavedAs}`,
         'BAD_REPLY'
       )
-    return { plan: p, backupFile, written: true }
+    return { plan: p, backupFile, alreadySavedAs, written: true }
   }, opts.log)
 }

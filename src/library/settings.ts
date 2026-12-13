@@ -11,13 +11,16 @@ export interface Settings {
   libraryDir?: string
   /** App theme; 'system' follows the Windows light/dark setting. */
   theme?: 'system' | 'light' | 'dark'
+  /** App only: swap in the active slot's own Shift layer when the slot changes (off by default). */
+  autoShiftSwap?: boolean
 }
 
 const settingsFile = () => join(appDataDir(), 'settings.json')
 
 export async function loadSettings(): Promise<Settings> {
   try {
-    return JSON.parse(await fs.readFile(settingsFile(), 'utf8')) as Settings
+    // Strip a UTF-8 BOM (Notepad and PowerShell 5 add one).
+    return JSON.parse((await fs.readFile(settingsFile(), 'utf8')).replace(/^\uFEFF/, '')) as Settings
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {}
     throw new Error(`Could not read ${settingsFile()}: ${(e as Error).message}`)

@@ -54,7 +54,12 @@ export async function scan(): Promise<ScanResult> {
  * Open the controller, run `fn`, and always close it again. Refuses while GameSir Connect is
  * running (or if that can't be checked) and when the controller is asleep.
  */
-export async function withController<T>(found: FoundController, fn: (t: Transport) => Promise<T>, log?: PacketLog): Promise<T> {
+export interface SessionOptions {
+  /** Send the driver's prepare packet (C2: heartbeat) after opening. Default true. */
+  prepare?: boolean
+}
+
+export async function withController<T>(found: FoundController, fn: (t: Transport) => Promise<T>, log?: PacketLog, opts: SessionOptions = {}): Promise<T> {
   const status = await gameSirConnectStatus()
   if (status !== 'no') {
     throw new ProtocolError(
@@ -70,7 +75,7 @@ export async function withController<T>(found: FoundController, fn: (t: Transpor
   }
   const t = await HidTransport.open(detection.path, driver.guard, log)
   try {
-    await driver.prepare?.(t)
+    if (opts.prepare !== false) await driver.prepare?.(t)
     return await fn(t)
   } finally {
     await t.close()

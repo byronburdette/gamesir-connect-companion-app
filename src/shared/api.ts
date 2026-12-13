@@ -37,6 +37,32 @@ export interface SlotView {
   match?: { id: string; name: string; vibrationDiffers: boolean }
   /** Newest backup that "Restore previous" would put back, if any. */
   restorable?: { createdAt: string; replacedWith: string }
+  /** A button in this slot is mapped to Shift. */
+  usesShift: boolean
+  /**
+   * For a slot that uses Shift: whether the Shift layer on the controller is this slot's own.
+   * 'own' = the matched profile's Shift layer is loaded; 'other' = a different one is loaded
+   * (otherName says whose, if known); 'unsaved' = the matched profile was saved without a Shift layer;
+   * undefined = not applicable (slot doesn't use Shift, or doesn't match a profile).
+   */
+  shiftFit?: 'own' | 'other' | 'unsaved'
+  shiftOtherName?: string
+}
+
+/** The controller's single Shift layer. */
+export interface ShiftView {
+  remaps: RemapView[]
+  /** Library profiles whose own Shift layer is exactly this one. */
+  matches: { id: string; name: string }[]
+  /** Slots that have a button mapped to Shift. */
+  usedBy: { id: string; label: string }[]
+  restorable?: { createdAt: string; replacedWith: string }
+}
+
+export interface AutoShiftStatus {
+  at: string
+  ok: boolean
+  message: string
 }
 
 export interface ProfileView {
@@ -51,7 +77,11 @@ export interface ProfileView {
   updatedAt: string
   remaps: RemapView[]
   decodedNotes: string[]
+  /** The profile carries its own Shift layer. */
   hasShift: boolean
+  shiftRemaps: RemapView[]
+  /** Its slot maps a button to Shift, but it was saved without a Shift layer (re-save to keep one). */
+  shiftMissing: boolean
   /** Another profile has the same name (e.g. a cloud sync conflict copy). */
   duplicateName: boolean
 }
@@ -69,6 +99,16 @@ export interface AppState {
   connectRunning: 'yes' | 'no' | 'unknown'
   device: DeviceView
   slots: SlotView[] | null
+  shift: ShiftView | null
+  /** Swap in the active slot's own Shift layer when the slot changes on the controller. */
+  autoShift: boolean
+  /**
+   * Auto-swap can be switched on. False for now: any command the app sends puts the C2 in "app"
+   * mode, which suspends Shift, so watching the active slot breaks Shift (PROTOCOL.md §7).
+   */
+  autoShiftAvailable: boolean
+  /** Last thing the auto-swap did (for a toast and the Shift card). */
+  autoShiftStatus?: AutoShiftStatus
   /** Slots shown are from an earlier read (device not readable right now). */
   slotsStale: boolean
   slotsReadAt?: string
@@ -80,7 +120,19 @@ export interface AppState {
   theme: ThemeSetting
 }
 
+export interface ShiftPlanView {
+  /** Whose Shift layer would be loaded. */
+  sourceLabel: string
+  before: RemapView[]
+  after: RemapView[]
+  bytesChanged: number
+  noop: boolean
+  /** Other slots that use Shift and would get this Shift layer too. */
+  otherUsers: { id: string; label: string; name?: string }[]
+}
+
 export interface PlanView {
+  /** Target: a slot id, or 'shift' for the Shift layer alone. */
   slot: string
   sourceLabel: string
   before: RemapView[]
@@ -92,11 +144,22 @@ export interface PlanView {
   packets: number
   warnings: string[]
   noop: boolean
+  /** Loading a profile with its own Shift layer into a slot: what loading that layer too would do. */
+  shift?: ShiftPlanView
+  /** Target is the Shift layer: slots that use it. */
+  shiftUsers?: { id: string; label: string; name?: string }[]
+}
+
+export interface WriteOptionsView {
+  /** Also load the profile's own Shift layer (only when the profile has one). */
+  withShift?: boolean
 }
 
 export type WriteSourceRef = { kind: 'profile'; id: string } | { kind: 'restore' }
 
 export interface WriteProgress {
+  /** 'slot' or 'shift': which block is being written. */
+  block: 'slot' | 'shift'
   phase: 'backup' | 'write' | 'verify'
   done: number
   total: number
@@ -105,7 +168,7 @@ export interface WriteProgress {
 export interface WriteOutcome {
   ok: boolean
   message: string
-  backupFile?: string
+  backupFiles: string[]
 }
 
 export interface SaveRequest {
@@ -131,8 +194,9 @@ export interface GsccaApi {
   refresh(full: boolean): Promise<AppState>
 
   saveSlot(req: SaveRequest): Promise<Result<ProfileView>>
-  planWrite(slot: string, source: WriteSourceRef): Promise<Result<PlanView>>
-  executeWrite(slot: string, source: WriteSourceRef): Promise<WriteOutcome>
+  /** target: slot id or 'shift'. */
+  planWrite(target: string, source: WriteSourceRef): Promise<Result<PlanView>>
+  executeWrite(target: string, source: WriteSourceRef, opts?: WriteOptionsView): Promise<WriteOutcome>
 
   updateProfile(id: string, meta: ProfileMeta): Promise<Result<ProfileView>>
   duplicateProfile(id: string): Promise<Result<ProfileView>>
@@ -144,6 +208,7 @@ export interface GsccaApi {
   resetLibraryFolder(): Promise<Result<string>>
 
   setTheme(theme: ThemeSetting): Promise<void>
+  setAutoShift(on: boolean): Promise<void>
 
   onState(cb: (s: AppState) => void): () => void
   onProgress(cb: (p: WriteProgress) => void): () => void

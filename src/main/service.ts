@@ -11,7 +11,15 @@ import { ProtocolError } from '../protocol/types'
 import { differsOnlyInMask, fromHex, slotHash, toHex, validateProfile, PROFILE_FORMAT, PROFILE_FORMAT_VERSION, type ProfileFile } from '../library/profile'
 import { listProfiles, sanitizeFileName, saveProfile, writeJson, type LibraryEntry } from '../library/library'
 import { checkLibraryDir, loadSettings, resolveLibraryDir, saveSettings } from '../library/settings'
-import { planWrite, restorableBackup, sourceFromBackup, sourceFromProfile, writeSlot, type WriteSource } from '../core/operations'
+import {
+  planWrite,
+  restorableBackup,
+  sourceFromBackup,
+  sourceFromProfile,
+  sourceFromProfileShift,
+  writeSlot,
+  type WriteSource
+} from '../core/operations'
 import type {
   AppState,
   DeviceView,
@@ -22,16 +30,38 @@ import type {
   RemapView,
   Result,
   SaveRequest,
+  ShiftView,
   SlotView,
   ThemeSetting,
+  WriteOptionsView,
   WriteOutcome,
   WriteProgress,
   WriteSourceRef
 } from '../shared/api'
 
 const SLOT_REREAD_MS = 60_000
+/** Auto Shift swap: how often the active slot is checked while the feature is on. */
+export const AUTO_SHIFT_MS = 2_000
+/**
+ * Locked off (2026-12-13): every command the app sends (heartbeat, active-slot query) puts the C2 in
+ * "app" mode, which suspends Shift, and with no commands the controller reports nothing, so the slot
+ * can't be watched without breaking Shift. Dev override only, for experiments.
+ */
+const AUTO_SHIFT_AVAILABLE = !!process.env['GSCCA_EXPERIMENTAL_AUTO_SHIFT']
 
 const hex4 = (n: number) => n.toString(16).padStart(4, '0').toUpperCase()
+
+/** Dev only: GSCCA_DEBUG_AUTO=1 logs each auto-swap check and its packets to stdout. */
+const DEBUG_AUTO = !!process.env['GSCCA_DEBUG_AUTO']
+const dbg = (msg: string) => DEBUG_AUTO && console.log(`${new Date().toISOString().slice(11, 23)} ${msg}`)
+const dbgPackets = DEBUG_AUTO
+  ? (dir: string, bytes: ArrayLike<number>) => {
+      const a = Array.from(bytes)
+      let end = a.length
+      while (end > 8 && a[end - 1] === 0) end--
+      dbg(`  ${dir === 'out' ? '>>' : dir === 'in' ? '<<' : '..'} ${a.slice(0, end).map((x) => x.toString(16).padStart(2, '0')).join(' ')}`)
+    }
+  : undefined
 
 const ok = <T>(value: T): Result<T> => ({ ok: true, value })
 const fail = (e: unknown): { ok: false; error: string; code?: string } => ({
@@ -44,17 +74,26 @@ function remapViews(rs: Remap[]): RemapView[] {
   return rs.map((r) => ({ ...r }))
 }
 
+const blockLabel = (target: string) => (target === 'shift' ? 'The Shift layer' : `Slot ${target}`)
+
 export class AppService {
   private found?: FoundController
   private driver: Driver = DRIVERS[0]
   private slotBytes = new Map<string, Uint8Array>()
+  private shiftBytes?: Uint8Array
   private slotsReadAt = 0
   private queue: Promise<unknown> = Promise.resolve()
   private libraryEntries: LibraryEntry[] = []
+  private autoTimer?: ReturnType<typeof setInterval>
+  private autoTicking = false
+  private autoLastActive?: number
   private state: AppState = {
     connectRunning: 'no',
     device: { status: 'loading' },
     slots: null,
+    shift: null,
+    autoShift: false,
+    autoShiftAvailable: AUTO_SHIFT_AVAILABLE,
     slotsStale: false,
     library: { dir: '', isDefault: true, available: false, profiles: [], unreadable: [] },
     buttonNames: DRIVERS[0].buttonNames,
@@ -69,7 +108,10 @@ export class AppService {
   ) {}
 
   async init(): Promise<void> {
-    this.state.theme = (await loadSettings().catch(() => ({ theme: undefined }))).theme ?? 'system'
+    const s = await loadSettings().catch(() => ({ theme: undefined, autoShiftSwap: undefined }))
+    this.state.theme = s.theme ?? 'system'
+    this.state.autoShift = AUTO_SHIFT_AVAILABLE && s.autoShiftSwap === true
+    if (this.state.autoShift) this.startAuto()
   }
 
   getState(): AppState {
@@ -81,16 +123,23 @@ export class AppService {
     return this.state
   }
 
-  /** Run device/file operations one at a time; the UI shows `busy` meanwhile. */
-  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+  /**
+   * Run device/file operations one at a time; the UI shows `busy` meanwhile. `quiet` operations
+   * (the auto-swap's periodic check) don't flag busy, so the UI doesn't flicker every 2 seconds.
+   */
+  private exclusive<T>(fn: () => Promise<T>, quiet = false): Promise<T> {
     const run = this.queue.then(async () => {
-      this.state.busy = true
-      this.publish()
+      if (!quiet) {
+        this.state.busy = true
+        this.publish()
+      }
       try {
         return await fn()
       } finally {
-        this.state.busy = false
-        this.publish()
+        if (!quiet || this.state.busy) {
+          this.state.busy = false
+          this.publish()
+        }
       }
     })
     this.queue = run.catch(() => undefined)
@@ -130,6 +179,7 @@ export class AppService {
     const { driver, detection } = any
     if (driver !== this.driver) {
       this.slotBytes.clear()
+      this.shiftBytes = undefined
       this.state.activeSlot = undefined
     }
     this.driver = driver
@@ -166,14 +216,17 @@ export class AppService {
       return
     }
     try {
+      const hasShift = driver.listBlocks().some((b) => b.kind === 'shift')
       const r = await withController(ready, async (t) => {
         const info = await driver.getInfo(t)
         const active = await driver.getActiveSlot(t)
         const bytes = new Map<string, Uint8Array>()
         for (const b of driver.listBlocks().filter((b) => b.kind === 'slot')) bytes.set(b.id, await driver.readBlock(t, b.id))
-        return { info, active, bytes }
+        const shift = hasShift ? await driver.readBlock(t, 'shift') : undefined
+        return { info, active, bytes, shift }
       })
       this.slotBytes = r.bytes
+      this.shiftBytes = r.shift
       this.slotsReadAt = Date.now()
       this.state.slotsReadAt = new Date().toISOString()
       this.state.slotsStale = false
@@ -220,8 +273,10 @@ export class AppService {
     const p = e.profile
     const driver = getDriver(p.origin.model)
     let dec: DecodedBlock = { name: '', remaps: [], notes: [`Unknown model ${p.origin.model}`], usesShift: false }
+    let shiftRemaps: RemapView[] = []
     try {
       if (driver) dec = driver.decode('1', fromHex(p.blocks.slot))
+      if (driver && p.blocks.shift) shiftRemaps = remapViews(driver.decode('shift', fromHex(p.blocks.shift)).remaps)
     } catch (err) {
       dec = { ...dec, notes: [`Unreadable slot data: ${(err as Error).message}`] }
     }
@@ -237,6 +292,8 @@ export class AppService {
       remaps: remapViews(dec.remaps),
       decodedNotes: dec.notes,
       hasShift: !!p.blocks.shift,
+      shiftRemaps,
+      shiftMissing: dec.usesShift && !p.blocks.shift,
       duplicateName
     }
   }
@@ -244,10 +301,23 @@ export class AppService {
   private recomputeSlots(): void {
     if (!this.slotBytes.size) {
       this.state.slots = null
+      this.state.shift = null
       return
     }
     const driver = this.driver
     const mask = driver.hashMask('slot')
+    const shiftHex = this.shiftBytes ? toHex(this.shiftBytes) : undefined
+    let shift: ShiftView | null = null
+    if (this.shiftBytes) {
+      shift = {
+        remaps: remapViews(driver.decode('shift', this.shiftBytes).remaps),
+        matches: this.libraryEntries
+          .filter((e) => e.profile.origin.model === driver.id && e.profile.blocks.shift === shiftHex)
+          .map((e) => ({ id: basename(e.file), name: e.profile.name })),
+        usedBy: [],
+        restorable: this.state.shift?.restorable
+      }
+    }
     const slots: SlotView[] = []
     for (const b of driver.listBlocks().filter((b) => b.kind === 'slot')) {
       const bytes = this.slotBytes.get(b.id)
@@ -255,11 +325,12 @@ export class AppService {
       const dec = driver.decode(b.id, bytes)
       const hash = slotHash(driver, bytes)
       const m = this.libraryEntries.find((e) => e.profile.origin.model === driver.id && slotHash(driver, fromHex(e.profile.blocks.slot)) === hash)
-      slots.push({
+      const view: SlotView = {
         id: b.id,
         label: b.label,
         remaps: remapViews(dec.remaps),
         notes: dec.notes,
+        usesShift: dec.usesShift,
         match: m
           ? {
               id: basename(m.file),
@@ -267,25 +338,52 @@ export class AppService {
               vibrationDiffers: toHex(bytes) !== m.profile.blocks.slot && differsOnlyInMask(bytes, fromHex(m.profile.blocks.slot), mask)
             }
           : undefined
-      })
+      }
+      if (dec.usesShift) {
+        shift?.usedBy.push({ id: b.id, label: b.label })
+        if (m && shiftHex) {
+          if (!m.profile.blocks.shift) view.shiftFit = 'unsaved'
+          else if (m.profile.blocks.shift === shiftHex) view.shiftFit = 'own'
+          else {
+            view.shiftFit = 'other'
+            view.shiftOtherName = shift?.matches[0]?.name
+          }
+        }
+      }
+      slots.push(view)
     }
     this.state.slots = slots
-    void this.attachRestorable(slots)
+    this.state.shift = shift
+    void this.attachRestorable(slots, shift)
   }
 
-  /** Fills in which slots have a "Restore previous" backup (async; republishes when done). */
-  private async attachRestorable(slots: SlotView[]): Promise<void> {
+  /** Fills in which slots (and the Shift layer) have a "Restore previous" backup (async; republishes when done). */
+  private async attachRestorable(slots: SlotView[], shift: ShiftView | null): Promise<void> {
     if (!this.state.library.available) return
     let changed = false
-    for (const s of slots) {
-      const b = await restorableBackup(this.state.library.dir, s.id).catch(() => undefined)
+    const targets: { id: string; view: { restorable?: { createdAt: string; replacedWith: string } } }[] = slots.map((s) => ({ id: s.id, view: s }))
+    if (shift) targets.push({ id: 'shift', view: shift })
+    for (const t of targets) {
+      const b = await restorableBackup(this.state.library.dir, t.id).catch(() => undefined)
       const r = b ? { createdAt: b.backup.createdAt, replacedWith: b.backup.replacedWith } : undefined
-      if (JSON.stringify(r) !== JSON.stringify(s.restorable)) {
-        s.restorable = r
+      if (JSON.stringify(r) !== JSON.stringify(t.view.restorable)) {
+        t.view.restorable = r
         changed = true
       }
     }
     if (changed) this.publish()
+  }
+
+  /** Slots that use Shift, with the profile each matches (if any). */
+  private shiftUsers(): { id: string; label: string; name?: string }[] {
+    return (this.state.slots ?? []).filter((s) => s.usesShift).map((s) => ({ id: s.id, label: s.label, name: s.match?.name }))
+  }
+
+  /** Where a Shift layer is already saved byte for byte, if anywhere (then no backup is needed). */
+  private shiftSavedAs = (bytes: Uint8Array): string | undefined => {
+    const hex = toHex(bytes)
+    const e = this.libraryEntries.find((x) => x.profile.origin.model === this.driver.id && x.profile.blocks.shift === hex)
+    return e ? `profile "${e.profile.name}" (its Shift layer)` : undefined
   }
 
   // ---------- helpers ----------
@@ -310,11 +408,20 @@ export class AppService {
     return e
   }
 
-  private async resolveSource(slot: string, ref: WriteSourceRef): Promise<WriteSource> {
-    if (ref.kind === 'profile') return sourceFromProfile(this.entryById(ref.id).profile)
-    const b = await restorableBackup(this.requireLibrary(), slot)
-    if (!b) throw new Error(`No backup to restore for slot ${slot}.`)
+  /** target: a slot id, or 'shift' (then a profile source means that profile's own Shift layer). */
+  private async resolveSource(target: string, ref: WriteSourceRef): Promise<WriteSource> {
+    if (ref.kind === 'profile') {
+      const p = this.entryById(ref.id).profile
+      return target === 'shift' ? sourceFromProfileShift(p) : sourceFromProfile(p)
+    }
+    const b = await restorableBackup(this.requireLibrary(), target)
+    if (!b) throw new Error(`No backup to restore for ${target === 'shift' ? 'the Shift layer' : `slot ${target}`}.`)
     return sourceFromBackup(b.backup)
+  }
+
+  private remember(target: string, bytes: Uint8Array): void {
+    if (target === 'shift') this.shiftBytes = bytes
+    else this.slotBytes.set(target, bytes)
   }
 
   private async afterChange(rereadSlots: boolean): Promise<void> {
@@ -337,6 +444,7 @@ export class AppService {
           const info = await driver.getInfo(t)
           const bytes = await driver.readBlock(t, req.slot)
           const dec = driver.decode(req.slot, bytes)
+          // A slot that uses Shift takes the controller's current Shift layer with it (SPEC "Shift layers").
           const shift = dec.usesShift ? await driver.readBlock(t, 'shift') : undefined
           return { info, bytes, shift }
         })
@@ -355,6 +463,7 @@ export class AppService {
         }
         const saved = await saveProfile(dir, profile, { force: req.replace })
         this.slotBytes.set(req.slot, r.bytes)
+        if (r.shift) this.shiftBytes = r.shift
         await this.afterChange(false)
         return ok(this.profileView(saved, false))
       } catch (e) {
@@ -363,17 +472,18 @@ export class AppService {
     })
   }
 
-  planWrite(slot: string, ref: WriteSourceRef): Promise<Result<PlanView>> {
+  planWrite(target: string, ref: WriteSourceRef): Promise<Result<PlanView>> {
     return this.exclusive(async () => {
       try {
         const found = this.requireReady(true)
-        const src = await this.resolveSource(slot, ref)
-        const p = await planWrite(found, slot, src)
-        const before = found.driver.decode(slot, p.current)
-        const after = found.driver.decode(slot, p.target)
-        this.slotBytes.set(slot, p.current)
-        return ok({
-          slot,
+        const { driver } = found
+        const src = await this.resolveSource(target, ref)
+        const p = await planWrite(found, target, src)
+        const before = driver.decode(target, p.current)
+        const after = driver.decode(target, p.target)
+        this.remember(target, p.current)
+        const view: PlanView = {
+          slot: target,
           sourceLabel: src.label,
           before: remapViews(before.remaps),
           after: remapViews(after.remaps),
@@ -384,33 +494,165 @@ export class AppService {
           packets: p.packets.length,
           warnings: p.warnings,
           noop: p.ranges.length === 0
-        })
+        }
+        if (target === 'shift') {
+          view.shiftUsers = this.shiftUsers()
+        } else if (ref.kind === 'profile') {
+          const prof = this.entryById(ref.id).profile
+          if (prof.blocks.shift) {
+            const ss = sourceFromProfileShift(prof)
+            const sp = await planWrite(found, 'shift', ss)
+            this.shiftBytes = sp.current
+            view.shift = {
+              sourceLabel: ss.label,
+              before: remapViews(driver.decode('shift', sp.current).remaps),
+              after: remapViews(driver.decode('shift', sp.target).remaps),
+              bytesChanged: sp.ranges.reduce((n, r) => n + r.end - r.start, 0),
+              noop: sp.ranges.length === 0,
+              otherUsers: this.shiftUsers().filter((u) => u.id !== target)
+            }
+          }
+        }
+        return ok(view)
       } catch (e) {
         return fail(e)
       }
     })
   }
 
-  executeWrite(slot: string, ref: WriteSourceRef): Promise<WriteOutcome> {
+  executeWrite(target: string, ref: WriteSourceRef, opts?: WriteOptionsView): Promise<WriteOutcome> {
     return this.exclusive(async () => {
+      const backupFiles: string[] = []
+      const done: string[] = []
       try {
         const found = this.requireReady(true)
         const dir = this.requireLibrary()
-        const src = await this.resolveSource(slot, ref)
-        const r = await writeSlot(found, slot, src, {
+        const src = await this.resolveSource(target, ref)
+        const progress = (block: 'slot' | 'shift') => (phase: WriteProgress['phase'], d: number, total: number) =>
+          this.emitProgress({ block, phase, done: d, total })
+        const r = await writeSlot(found, target, src, {
           reason: ref.kind === 'restore' ? 'restore' : 'load',
           libraryDir: dir,
-          onProgress: (phase, done, total) => this.emitProgress({ phase, done, total })
+          onProgress: progress(target === 'shift' ? 'shift' : 'slot')
         })
+        if (r.backupFile) backupFiles.push(r.backupFile)
+        done.push(r.written ? `${blockLabel(target)} now holds ${src.label}.` : `${blockLabel(target)} already held ${src.label}.`)
+
+        // Deliberate, opt-in: the profile's own Shift layer comes along only when asked for.
+        const prof = ref.kind === 'profile' && target !== 'shift' ? this.entryById(ref.id).profile : undefined
+        if (opts?.withShift === true && prof?.blocks.shift) {
+          const ss = sourceFromProfileShift(prof)
+          const rs = await writeSlot(found, 'shift', ss, { reason: 'load', libraryDir: dir, onProgress: progress('shift') })
+          if (rs.backupFile) backupFiles.push(rs.backupFile)
+          done.push(rs.written ? `The Shift layer is now its own.` : `The Shift layer already was its own.`)
+        }
         await this.afterChange(true)
-        return r.written
-          ? { ok: true, message: `Slot ${slot} now holds ${src.label}. All bytes verified.`, backupFile: r.backupFile }
-          : { ok: true, message: `Slot ${slot} already held ${src.label}; nothing was written.` }
+        return { ok: true, message: `${done.join(' ')} All bytes verified.`, backupFiles }
       } catch (e) {
         await this.afterChange(true).catch(() => undefined)
-        return { ok: false, message: (e as Error).message }
+        const prefix = done.length ? `${done.join(' ')} But then: ` : ''
+        return { ok: false, message: prefix + (e as Error).message, backupFiles }
       }
     })
+  }
+
+  // ---------- automatic Shift swap (opt-in; SPEC "Shift layers") ----------
+
+  async setAutoShift(on: boolean): Promise<void> {
+    if (on && !AUTO_SHIFT_AVAILABLE) throw new Error('Auto-swap is unavailable: watching the active slot suspends Shift on the controller.')
+    const s = await loadSettings()
+    s.autoShiftSwap = on
+    await saveSettings(s)
+    this.state.autoShift = on
+    this.state.autoShiftStatus = undefined
+    if (on) this.startAuto()
+    else this.stopAuto()
+    this.publish()
+  }
+
+  private startAuto(): void {
+    if (this.autoTimer) return
+    this.autoLastActive = undefined // the first check aligns the Shift layer with the current slot
+    this.autoTimer = setInterval(() => void this.autoTick(), AUTO_SHIFT_MS)
+  }
+
+  private stopAuto(): void {
+    if (this.autoTimer) clearInterval(this.autoTimer)
+    this.autoTimer = undefined
+  }
+
+  private setAutoStatus(okay: boolean, message: string): void {
+    this.state.autoShiftStatus = { at: new Date().toISOString(), ok: okay, message }
+    this.publish()
+  }
+
+  /**
+   * One check: which slot is active? If it changed (or this is the first check), and that slot
+   * matches a library profile with its own Shift layer that isn't loaded, load it. Skips quietly
+   * while GameSir Connect runs or the controller is off/asleep.
+   */
+  private async autoTick(): Promise<void> {
+    if (this.autoTicking || !this.state.autoShift) return
+    this.autoTicking = true
+    try {
+      await this.exclusive(async () => {
+        const s = await scan()
+        if (s.connectRunning !== 'no') return
+        const ready = s.controllers.find((c) => c.detection.state === 'ready')
+        if (!ready) {
+          this.autoLastActive = undefined // re-align after the controller wakes
+          return
+        }
+        // After sleep, Connect, or a failed read: do a normal full read first.
+        if (this.state.device.status !== 'ready' || this.state.slotsStale || !this.slotBytes.size || !this.shiftBytes) {
+          await this.refreshDevice(true)
+          await this.refreshLibrary()
+          this.recomputeSlots()
+          this.publish()
+          if (this.state.device.status !== 'ready' || this.state.slotsStale) return
+        }
+        const found = this.found ?? ready
+        dbg('tick: open')
+        // No heartbeat; the active-slot query alone. (Either one suspends Shift for a moment; see AUTO_SHIFT_AVAILABLE.)
+        const active = await withController(found, (t) => found.driver.getActiveSlot(t), dbgPackets, { prepare: false })
+        dbg(`tick: closed, active=${active}`)
+        if (active < 1 || active > found.driver.slotCount) return
+        const changed = active !== this.autoLastActive
+        this.autoLastActive = active
+        if (active !== this.state.activeSlot) {
+          this.state.activeSlot = active
+          this.publish()
+        }
+        if (changed) await this.autoSwapFor(found, String(active))
+      }, true)
+    } catch (e) {
+      dbg(`tick: error ${(e as Error).message}`)
+      const quiet = e instanceof ProtocolError && ['TIMEOUT', 'ASLEEP', 'OPEN_FAILED', 'CONNECT_RUNNING'].includes(e.code)
+      if (!quiet) this.setAutoStatus(false, `Shift auto-swap failed: ${(e as Error).message}`)
+      this.autoLastActive = undefined
+    } finally {
+      this.autoTicking = false
+    }
+  }
+
+  private async autoSwapFor(found: FoundController, slotId: string): Promise<void> {
+    const slot = this.state.slots?.find((s) => s.id === slotId)
+    if (!slot?.usesShift || !slot.match) return
+    const entry = this.libraryEntries.find((e) => basename(e.file) === slot.match!.id)
+    if (!entry?.profile.blocks.shift) return
+    if (this.shiftBytes && toHex(this.shiftBytes) === entry.profile.blocks.shift) return
+    const dir = this.requireLibrary()
+    this.state.busy = true
+    this.publish()
+    const r = await writeSlot(found, 'shift', sourceFromProfileShift(entry.profile), {
+      reason: 'load',
+      libraryDir: dir,
+      savedElsewhere: this.shiftSavedAs
+    })
+    this.shiftBytes = r.plan.target
+    await this.refreshLibrary()
+    this.recomputeSlots()
+    this.setAutoStatus(true, `${slot.label} is active: loaded the Shift layer of “${entry.profile.name}”.`)
   }
 
   // ---------- library operations ----------
@@ -583,8 +825,8 @@ export class AppService {
       getState: async () => this.getState(),
       refresh: (full) => this.refresh(full),
       saveSlot: (r) => this.saveSlot(r),
-      planWrite: (s, r) => this.planWrite(s, r),
-      executeWrite: (s, r) => this.executeWrite(s, r),
+      planWrite: (t, r) => this.planWrite(t, r),
+      executeWrite: (t, r, o) => this.executeWrite(t, r, o),
       updateProfile: (i, m) => this.updateProfile(i, m),
       duplicateProfile: (i) => this.duplicateProfile(i),
       deleteProfile: (i) => this.deleteProfile(i),
@@ -593,7 +835,8 @@ export class AppService {
       openLibraryFolder: () => this.openLibraryFolder(),
       chooseLibraryFolder: (c) => this.chooseLibraryFolder(c),
       resetLibraryFolder: () => this.resetLibraryFolder(),
-      setTheme: (t) => this.setTheme(t)
+      setTheme: (t) => this.setTheme(t),
+      setAutoShift: (on) => this.setAutoShift(on)
     }
   }
 }

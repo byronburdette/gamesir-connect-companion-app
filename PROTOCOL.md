@@ -134,6 +134,22 @@ The complete table (`ko` / `To`, main.js:12541–13092) and display names (`Bv`,
 
 Then the Shift block and slot 4 were restored from their backups and verified.
 
+**"App mode" suspends Shift (proven 2026-12-13, auto-swap experiments).** Slot 4 had its own Shift layer loaded (L4+A → X); presses were recorded with timestamps while a test app talked to the controller in different ways:
+
+| What the app did on the config channel | L4 held + A pressed, but no X (Shift failed) |
+|---|---|
+| Nothing (channel closed) | 0 of 23 |
+| Open + close every 2 s, **no packets** | 0 of 17 |
+| Held open continuously, no packets | 0 of 10 |
+| Every 2 s: heartbeat `0F F2 00` + active-slot query `0F 0B` | 13 of ~27 |
+| Every 2 s: `0F 0B` only | 11 of 15 |
+| Heartbeat every 1 s (what GameSir Connect does while its window is focused) | 10 of 10 |
+
+- So any command puts the controller in an "app connected" mode for a moment, and **Shift is suspended in that mode**. Opening the channel is harmless. (Connect only heartbeats while its window is focused, presumably for this reason.)
+- **Slot-change notification:** while the controller is in app mode, switching slots makes it send `10 0F 30 00 00 00 01` unprompted (3 times per switch; `0x30` = the active-slot pseudo-index, offset 0, length 1). It does **not** say which slot; Connect answers it with `0F 0B`. Other `10 0F` reports (`profileNum`, offset, length) announce on-controller edits such as the vibration hotkey.
+- With **no** commands sent, the channel stays silent: no notifications and no `0x12` input reports at all (a 2-minute passive recording while slots were switched captured 0 reports).
+- **Consequence:** the app can't watch the active slot without suspending Shift, so automatic Shift swapping on slot change is locked off (SPEC.md "Shift layers"). Normal app use (refresh, save, load) also suspends Shift briefly, which doesn't matter while configuring.
+
 **Decision (approved by the user, revised 2026-12-13; details in SPEC.md "Shift layers"):**
 - A profile holds its 680-byte slot block, plus **its own Shift layer** (`blocks.shift`) when the slot maps a button to Shift.
 - **No merging.** The controller's Shift layer is always exactly one profile's Shift layer. Loading it is an explicit choice: in the load dialog, or by dropping a profile on the Shift card (hot-swap).

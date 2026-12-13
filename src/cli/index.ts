@@ -10,7 +10,7 @@ import type { DecodedBlock, Driver, Remap } from '../protocol/types'
 import { ProtocolError } from '../protocol/types'
 import type { PacketLog } from '../protocol/hid-transport'
 import { findProfile, listProfiles, saveProfile, sanitizeFileName, writeJson } from '../library/library'
-import { listBackups, planWrite, restorableBackup, sourceFromBackup, sourceFromProfile, writeSlot, type WritePlan, type WriteSource } from '../core/operations'
+import { listBackups, planWrite, restorableBackup, sourceFromBackup, sourceFromProfile, sourceFromProfileShift, writeSlot, type WritePlan, type WriteSource } from '../core/operations'
 import { diffRanges } from '../protocol/diff'
 import { appDataDir, dumpsDir, profilesDir } from '../library/paths'
 import { checkLibraryDir, loadSettings, requireLibraryDir, resolveLibraryDir, saveSettings } from '../library/settings'
@@ -66,7 +66,10 @@ Usage: gscca <command> [options]
   diff <name> <slot>        Show what loading profile <name> into <slot> would change
   load <name> <slot>        Load a library profile into slot 1-4. Shows the plan and the exact
        [--dry-run] [--yes]  packets; only writes with --yes. Backs up the slot first, then
-                            reads it back and checks every byte.
+       [--shift|--no-shift] reads it back and checks every byte. A profile saved with its own
+                            Shift layer needs --shift (load that layer too) or --no-shift.
+  load-shift <name>         Load only the Shift layer saved with profile <name>
+       [--dry-run] [--yes]  (the controller has one Shift layer, shared by every slot)
   restore <slot|shift> [--yes]  Put back what the last load replaced (newest backup)
   backups [slot]            List backups in the library's backups folder
   status                    ready / asleep / not_found (enumeration only)
@@ -172,8 +175,11 @@ async function cmdList(a: Args): Promise<void> {
     const active = await driver.getActiveSlot(t)
     const slots: { id: string; bytes: Uint8Array }[] = []
     for (const b of driver.listBlocks().filter((b) => b.kind === 'slot')) slots.push({ id: b.id, bytes: await driver.readBlock(t, b.id) })
-    return { info, active, slots }
+    const shift = driver.listBlocks().some((b) => b.kind === 'shift') ? await driver.readBlock(t, 'shift') : undefined
+    return { info, active, slots, shift }
   }, packetLogger(a.flags))
+  const shiftHex = result.shift ? toHex(result.shift) : undefined
+  const shiftOwners = shiftHex ? lib.entries.filter((e) => e.profile.origin.model === driver.id && e.profile.blocks.shift === shiftHex) : []
 
   say(`${driver.name}: connected via ${detection.connection} (${json.vidpid}). Firmware ${result.info.firmware}${result.info.dongleFirmware ? `, dongle ${result.info.dongleFirmware}` : ''}.`)
   say(`Active slot: ${result.active === 5 ? 'Shift layer' : result.active}`)
@@ -195,9 +201,27 @@ async function cmdList(a: Args): Promise<void> {
     say(`\n  Slot ${id}${String(result.active) === id ? ' ★ active' : ''}: ${label}`)
     say(`    ${summary(driver, dec)}`)
     for (const n of dec.notes) say(`    · ${n}`)
-    slotsJson.push({ slot: id, active: String(result.active) === id, match: match?.profile.name ?? null, remaps: dec.remaps, notes: dec.notes, hash })
+    let shiftFit: string | null = null
+    if (dec.usesShift && match) {
+      shiftFit = !match.profile.blocks.shift ? 'unsaved' : match.profile.blocks.shift === shiftHex ? 'own' : 'other'
+      say(
+        shiftFit === 'own'
+          ? '    · Its own Shift layer is loaded'
+          : shiftFit === 'other'
+            ? `    · ⚠ A different Shift layer is loaded${shiftOwners[0] ? ` ("${shiftOwners[0].profile.name}")` : ''}; load its own with: gscca load-shift "${match.profile.name}"`
+            : '    · ⚠ Its profile was saved without a Shift layer (save the slot again to keep it)'
+      )
+    }
+    slotsJson.push({ slot: id, active: String(result.active) === id, match: match?.profile.name ?? null, remaps: dec.remaps, notes: dec.notes, usesShift: dec.usesShift, shiftFit, hash })
   }
   json.slots = slotsJson
+  if (result.shift) {
+    const dec = driver.decode('shift', result.shift)
+    const users = result.slots.filter((x) => driver.decode(x.id, x.bytes).usesShift).map((x) => x.id)
+    say(`\n  Shift layer: ${shiftOwners.length ? shiftOwners.map((e) => `"${e.profile.name}"`).join(', ') : 'not saved with any profile'} · ${users.length ? `used by slot ${users.join(', ')}` : 'no slot uses Shift'}`)
+    say(`    ${summary(driver, dec)}`)
+    json.shift = { owners: shiftOwners.map((e) => e.profile.name), usedBy: users, remaps: dec.remaps }
+  }
   if (lib.errors.length) say(`\n(${lib.errors.length} library file(s) could not be read: ${lib.errors.map((e) => e.file).join(', ')})`)
   if (a.flags.json) console.log(JSON.stringify(json, null, 2))
 }
@@ -308,12 +332,12 @@ async function cmdDump(a: Args): Promise<void> {
 function printPlan(driver: Driver, p: WritePlan, src: WriteSource, showPackets: boolean): void {
   const before = driver.decode(p.slot, p.current)
   const after = driver.decode(p.slot, p.target)
-  console.log(`Slot ${p.slot} ← ${src.label}`)
+  console.log(`${p.slot === 'shift' ? 'Shift layer' : `Slot ${p.slot}`} ← ${src.label}`)
   console.log(`  now:   ${summary(driver, before)}`)
   console.log(`  after: ${summary(driver, after)}`)
   for (const w of p.warnings) console.log(`  ⚠ ${w}`)
   if (!p.ranges.length) {
-    console.log('  Nothing to write: the slot already holds exactly these bytes.')
+    console.log(`  Nothing to write: ${p.slot === 'shift' ? 'the Shift layer' : 'the slot'} already holds exactly these bytes.`)
     return
   }
   const bytes = p.ranges.reduce((n, r) => n + r.end - r.start, 0)
@@ -322,10 +346,14 @@ function printPlan(driver: Driver, p: WritePlan, src: WriteSource, showPackets: 
   if (showPackets) for (const pk of p.packets) console.log(`    >> ${pk.map((x) => x.toString(16).padStart(2, '0')).join(' ')}`)
 }
 
-async function profileSource(dir: string, name: string): Promise<WriteSource> {
+async function profileEntry(dir: string, name: string) {
   const e = await findProfile(dir, name)
   if (!e) throw new Error(`No profile named "${name}" in ${dir}`)
-  return sourceFromProfile(e.profile)
+  return e
+}
+
+async function profileSource(dir: string, name: string): Promise<WriteSource> {
+  return sourceFromProfile((await profileEntry(dir, name)).profile)
 }
 
 function parseSlotArg(driver: Driver, slot: string | undefined, allowShift = false): string {
@@ -343,16 +371,22 @@ async function cmdDiff(a: Args): Promise<void> {
   const found = await requireController()
   const slot = parseSlotArg(found.driver, slotArg)
   printPlan(found.driver, await planWrite(found, slot, src, packetLogger(a.flags)), src, false)
+  const prof = (await profileEntry(dir, name)).profile
+  if (prof.blocks.shift) {
+    const ss = sourceFromProfileShift(prof)
+    console.log('\nIt also has its own Shift layer (loaded only with "load … --shift"):')
+    printPlan(found.driver, await planWrite(found, 'shift', ss, packetLogger(a.flags)), ss, false)
+  }
 }
 
-async function runWrite(a: Args, found: FoundController, slot: string, src: WriteSource, dir: string, reason: 'load' | 'restore'): Promise<void> {
+async function runWrite(a: Args, found: FoundController, slot: string, src: WriteSource, dir: string, reason: 'load' | 'restore'): Promise<boolean> {
   const { driver } = found
   const p = await planWrite(found, slot, src, packetLogger(a.flags))
   printPlan(driver, p, src, true)
-  if (!p.ranges.length) return
+  if (!p.ranges.length) return true
   if (a.flags['dry-run'] || !a.flags.yes) {
     console.log(`\nDry run: nothing was sent.${a.flags['dry-run'] ? '' : ' Add --yes to write.'}`)
-    return
+    return false
   }
   console.log('\nWriting…')
   let lastPhase = ''
@@ -369,6 +403,7 @@ async function runWrite(a: Args, found: FoundController, slot: string, src: Writ
   })
   if (!r.written) console.log('  Nothing to write (the slot changed to match in the meantime).')
   else console.log(`✔ ${slot === 'shift' ? 'The Shift layer' : `Slot ${slot}`} now holds ${src.label}; all ${r.plan.target.length} bytes verified by reading back.\n  Backup of the previous contents: ${r.backupFile}`)
+  return true
 }
 
 async function cmdLoad(a: Args): Promise<void> {
@@ -376,9 +411,27 @@ async function cmdLoad(a: Args): Promise<void> {
   const name = a.positional.slice(0, -1).join(' ')
   if (!name) usage('load needs <name> <slot>')
   const dir = await libraryDir(a)
-  const src = await profileSource(dir, name)
+  const prof = (await profileEntry(dir, name)).profile
+  // Deliberate choice (SPEC "Shift layers"): a profile with its own Shift layer needs --shift or --no-shift.
+  if (prof.blocks.shift && !a.flags.shift && !a.flags['no-shift'])
+    usage(`"${prof.name}" was saved with its own Shift layer. Add --shift to load that layer too (it is shared by every slot that uses Shift), or --no-shift to load only the slot.`)
   const found = await requireController()
-  await runWrite(a, found, parseSlotArg(found.driver, slotArg), src, dir, 'load')
+  const slot = parseSlotArg(found.driver, slotArg)
+  const wrote = await runWrite(a, found, slot, sourceFromProfile(prof), dir, 'load')
+  if (wrote && prof.blocks.shift && a.flags.shift) {
+    console.log('')
+    await runWrite(a, found, 'shift', sourceFromProfileShift(prof), dir, 'load')
+  }
+}
+
+async function cmdLoadShift(a: Args): Promise<void> {
+  const name = a.positional.join(' ')
+  if (!name) usage('load-shift needs <name>')
+  const dir = await libraryDir(a)
+  const prof = (await profileEntry(dir, name)).profile
+  const src = sourceFromProfileShift(prof)
+  const found = await requireController()
+  await runWrite(a, found, 'shift', src, dir, 'load')
 }
 
 async function cmdRestore(a: Args): Promise<void> {
@@ -596,6 +649,20 @@ async function cmdSelftest(a: Args): Promise<void> {
   const asleep = driver.detect({ vendorId: 0x3537, productId: 0x0575, usagePage: 0xfff0, release: 0x121, interface: 0 })
   check(asleep?.state === 'asleep' && asleep.enumeratedFirmware === '1.2.1', 'dongle 0x0575 is "asleep", firmware 1.2.1 from bcdDevice')
 
+  console.log('Shift layer')
+  const withShiftKey = new Uint8Array(SLOT_SIZE)
+  withShiftKey[0xb2] = 1 // FL1 (L4) map_en
+  withShiftKey[0xb3] = 231 // → Shift
+  const ds = driver.decode('4', withShiftKey)
+  check(ds.usesShift && ds.notes.some((n) => n.includes('hold L4')), 'a button mapped to Shift (231) means the slot uses the Shift layer')
+  const swapped = new Uint8Array(SLOT_SIZE)
+  swapped[0x29] = 1 // Fun_Data shift_en
+  swapped[0x2a] = 1 // shift_value
+  const dw = driver.decode('4', swapped)
+  check(!dw.usesShift && dw.notes.includes('Left stick and D-pad swapped'), 'Fun_Data shift_en/shift_value is the stick/D-pad swap, not the Shift layer')
+  const noShift = { name: 'n', origin: { model: 'C2', firmware: '3.4.6' }, blocks: { slot: '00' } } as unknown as ProfileFile
+  check((() => { try { sourceFromProfileShift(noShift); return false } catch (e) { return e instanceof ProtocolError && e.code === 'REFUSED' } })(), 'a profile without a Shift layer cannot be loaded as one')
+
   console.log('File names')
   check(sanitizeFileName('Elden Ring: PvP?') === 'Elden Ring_ PvP_', 'replaces Windows-illegal characters')
   check(sanitizeFileName('CON') === '_CON', 'avoids reserved device names')
@@ -648,6 +715,8 @@ async function main(): Promise<void> {
       return cmdDiff(a)
     case 'load':
       return cmdLoad(a)
+    case 'load-shift':
+      return cmdLoadShift(a)
     case 'restore':
       return cmdRestore(a)
     case 'backups':

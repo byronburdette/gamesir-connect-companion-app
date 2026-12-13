@@ -51,9 +51,24 @@ function ProfileItem(x: ItemProps) {
             </Tip>
           )}
           {p.hasShift && (
-            <Tip content="Uses the Shift layer. The Shift block was saved with it; loading it back is not supported yet (only the slot is loaded).">
+            <Tip
+              content={
+                <div className="flex flex-col gap-1.5 py-0.5">
+                  <span>Has its own Shift layer. Loading the profile offers to load it too; you can also drop the profile on the Shift layer card.</span>
+                  <RemapList remaps={p.shiftRemaps} names={x.names} max={8} />
+                </div>
+              }
+              className="p-2"
+            >
               <Badge variant="muted">
                 <Layers /> Shift
+              </Badge>
+            </Tip>
+          )}
+          {p.shiftMissing && (
+            <Tip content="Its slot uses Shift, but it was saved without a Shift layer. Save the slot again to keep one with it.">
+              <Badge variant="warning">
+                <Layers /> no Shift layer
               </Badge>
             </Tip>
           )}

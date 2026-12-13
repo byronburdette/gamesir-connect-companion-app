@@ -1,11 +1,12 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core'
 import { BatteryWarning, Gamepad2, Loader2, RefreshCw, Unplug } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast, Toaster } from 'sonner'
 import type { AppState, ProfileView, SlotView } from '../../shared/api'
 import { capabilities, fmtDate, useAppState } from '@/lib/state'
 import { DeleteDialog, EditDialog, SaveDialog, SettingsDialog, WriteDialog, type WriteRequest } from './components/Dialogs'
 import { LibraryPanel } from './components/LibraryPanel'
+import { ShiftCard } from './components/ShiftCard'
 import { SlotCard } from './components/SlotCard'
 import { TopBar } from './components/TopBar'
 import { Button } from './components/ui/button'
@@ -83,6 +84,18 @@ export default function App() {
     if (pickedId && s && !s.library.profiles.some((p) => p.id === pickedId)) setPickedId(null)
   }, [s, pickedId])
 
+  // Tell the user when the Shift auto-swap acted (it runs in the background).
+  const lastAuto = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const st = s?.autoShiftStatus
+    if (!st || st.at === lastAuto.current) return
+    const first = lastAuto.current === undefined && Date.now() - new Date(st.at).getTime() > 5000
+    lastAuto.current = st.at
+    if (first) return
+    if (st.ok) toast.success('Shift layer swapped', { description: st.message })
+    else toast.error('Shift auto-swap failed', { description: st.message })
+  }, [s?.autoShiftStatus])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setPickedId(null)
     window.addEventListener('keydown', onKey)
@@ -100,10 +113,21 @@ export default function App() {
   }
 
   const onDragStart = (e: DragStartEvent) => setDragId((e.active.data.current?.profileId as string) ?? null)
+  const requestShift = (profileId: string) => {
+    setPickedId(null)
+    setWriteReq({ slot: 'shift', slotLabel: 'the Shift layer', source: { kind: 'profile', id: profileId } })
+  }
+
   const onDragEnd = (e: DragEndEvent) => {
     setDragId(null)
     const slotId = e.over?.data.current?.slot as string | undefined
     const profileId = e.active.data.current?.profileId as string | undefined
+    if (e.over?.data.current?.shift && profileId && cap.canWrite) {
+      const prof = s.library.profiles.find((x) => x.id === profileId)
+      if (prof?.hasShift) requestShift(profileId)
+      else if (prof) toast.info(`“${prof.name}” has no Shift layer of its own`)
+      return
+    }
     const slot = s.slots?.find((x) => x.id === slotId)
     if (slot && profileId && cap.canWrite) requestLoad(slot, profileId)
   }
@@ -115,14 +139,15 @@ export default function App() {
       <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragId(null)}>
         <div className="flex h-full flex-col">
           <TopBar s={s} onSettings={() => setSettings(true)} />
-          <main className="grid min-h-0 flex-1 grid-cols-[1fr_330px] gap-3 p-3">
-            <section className="flex min-h-0 flex-col gap-2">
+          <main className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_330px] gap-3 p-3">
+            <section className="flex min-h-0 min-w-0 flex-col gap-2">
               <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
                 <span className="font-semibold text-foreground">Controller slots</span>
                 {s.slots && s.slotsStale && <span className="text-warning">· showing the last read{s.slotsReadAt ? ` (${fmtDate(s.slotsReadAt)})` : ''}; not current</span>}
                 {s.slots && !s.slotsStale && <span>· drag a profile onto a slot, or click a profile then a slot</span>}
               </div>
               {s.slots ? (
+                <>
                 <div className={`grid min-h-0 flex-1 gap-3 ${slotCount > 2 ? 'grid-cols-2 grid-rows-2' : 'grid-cols-1'}`}>
                   {s.slots.map((slot) => (
                     <SlotCard
@@ -144,6 +169,25 @@ export default function App() {
                     />
                   ))}
                 </div>
+                {s.shift && (
+                  <ShiftCard
+                    shift={s.shift}
+                    stale={s.slotsStale}
+                    names={s.buttonNames}
+                    profiles={s.library.profiles}
+                    model={s.device.model}
+                    canWrite={cap.canWrite}
+                    writeBlock={cap.writeBlock}
+                    autoShift={s.autoShift}
+                    autoShiftAvailable={s.autoShiftAvailable}
+                    autoStatus={s.autoShiftStatus}
+                    picked={picked && (!s.device.model || picked.model === s.device.model) ? picked : null}
+                    dragged={dragged}
+                    onLoad={requestShift}
+                    onRestore={() => setWriteReq({ slot: 'shift', slotLabel: 'the Shift layer', source: { kind: 'restore' } })}
+                  />
+                )}
+                </>
               ) : (
                 <EmptySlots s={s} />
               )}
