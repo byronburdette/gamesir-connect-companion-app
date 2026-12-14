@@ -225,6 +225,8 @@ export interface GsccaApi {
   openLibraryFolder(): Promise<void>
   openGameSirConnect(): Promise<Result<void>>
   checkForUpdates(): Promise<void>
+  /** The button tester opened or closed: while open, the app sends the controller nothing. */
+  setTesting(on: boolean): Promise<void>
   /** Restart into the downloaded update (waits for any controller operation to finish). */
   installUpdate(): Promise<Result<void>>
   chooseLibraryFolder(copyExisting: boolean): Promise<Result<string | null>>

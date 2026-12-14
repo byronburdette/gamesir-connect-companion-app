@@ -1,4 +1,4 @@
-import { AlertTriangle, BatteryWarning, Download, ExternalLink, Gamepad2, Loader2, Plug, RefreshCw, Settings, Unplug, XCircle } from 'lucide-react'
+import { AlertTriangle, BatteryWarning, Download, ExternalLink, Gamepad2, Joystick, Loader2, Plug, RefreshCw, Settings, Unplug, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import type { AppState } from '../../../shared/api'
 import { Badge } from './ui/badge'
@@ -58,7 +58,7 @@ function Status({ s }: { s: AppState }) {
   }
 }
 
-export function TopBar({ s, onSettings }: { s: AppState; onSettings: () => void }) {
+export function TopBar({ s, onSettings, onTester }: { s: AppState; onSettings: () => void; onTester: () => void }) {
   const d = s.device
   return (
     <header className="flex flex-col border-b bg-card">
@@ -117,6 +117,11 @@ export function TopBar({ s, onSettings }: { s: AppState; onSettings: () => void 
               </span>
             </Tip>
           )}
+          <Tip content="Button tester: see what each button sends (gamepad, keys, mouse)">
+            <Button variant="ghost" size="sm" onClick={onTester}>
+              <Joystick /> Test buttons
+            </Button>
+          </Tip>
           <Tip content="Re-read the controller and library">
             <Button variant="ghost" size="sm" onClick={() => window.gscca.refresh(true)} disabled={s.busy}>
               <RefreshCw className={s.busy ? 'animate-spin' : ''} /> Refresh

@@ -9,6 +9,7 @@ import { LibraryPanel } from './components/LibraryPanel'
 import { ShiftCard } from './components/ShiftCard'
 import { SlotCard } from './components/SlotCard'
 import { TopBar } from './components/TopBar'
+import { ButtonTester } from './components/ButtonTester'
 import { Button } from './components/ui/button'
 import { TooltipProvider } from './components/ui/tooltip'
 
@@ -66,6 +67,7 @@ export default function App() {
   const [editing, setEditing] = useState<ProfileView | null>(null)
   const [deleting, setDeleting] = useState<ProfileView | null>(null)
   const [settings, setSettings] = useState(false)
+  const [tester, setTester] = useState(false)
   const [dragId, setDragId] = useState<string | null>(null)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
 
@@ -140,7 +142,7 @@ export default function App() {
     <TooltipProvider delayDuration={400}>
       <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragId(null)}>
         <div className="flex h-full flex-col">
-          <TopBar s={s} onSettings={() => setSettings(true)} />
+          <TopBar s={s} onSettings={() => setSettings(true)} onTester={() => setTester(true)} />
           <main className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_330px] gap-3 p-3">
             <section className="flex min-h-0 min-w-0 flex-col gap-2">
               <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
@@ -219,6 +221,7 @@ export default function App() {
       <WriteDialog req={writeReq} names={s.buttonNames} onClose={() => setWriteReq(null)} onSwitch={setWriteReq} />
       <EditDialog profile={editing} onClose={() => setEditing(null)} onDone={(m) => toast.success(m)} />
       <DeleteDialog profile={deleting} onClose={() => setDeleting(null)} onDone={(m) => toast.success(m)} />
+      <ButtonTester open={tester} s={s} onClose={() => setTester(false)} />
       <SettingsDialog open={settings} s={s} onClose={() => setSettings(false)} onToast={(m, err) => (err ? toast.error(m) : toast.success(m))} />
       <Toaster position="bottom-right" theme={document.documentElement.classList.contains('dark') ? 'dark' : 'light'} richColors closeButton />
     </TooltipProvider>

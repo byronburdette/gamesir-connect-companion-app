@@ -101,6 +101,8 @@ export class AppService {
   private lastScanKey = ''
   private connectPath: string | undefined
   private updater: Updater | undefined
+  /** The button tester is open: send the controller nothing (any command suspends Shift, PROTOCOL.md §7). */
+  private testing = false
   private state: AppState = {
     connectRunning: 'no',
     connectInstalled: false,
@@ -271,8 +273,8 @@ export class AppService {
       this.state.device = base
       return
     }
-    if (opts.allowRead === false) {
-      // Noticed in the background: don't talk to the controller now; read when the window is focused.
+    if (opts.allowRead === false || this.testing) {
+      // Noticed in the background, or the button tester is open: don't talk to the controller now; read when the window is focused.
       this.state.device = base
       this.markStale()
       return
@@ -836,6 +838,12 @@ export class AppService {
     })
   }
 
+  /** Button tester open/closed. While open, nothing is read from the controller; on close, catch up. */
+  async setTesting(on: boolean): Promise<void> {
+    this.testing = on
+    if (!on) await this.refresh(false)
+  }
+
   /** Hook up self-update: the updater reports its status here, and the API drives it. */
   attachUpdater(start: (onChange: (u: UpdateView) => void) => Updater | undefined): void {
     this.updater = start((u) => {
@@ -945,6 +953,7 @@ export class AppService {
       openLibraryFolder: () => this.openLibraryFolder(),
       openGameSirConnect: () => this.openGameSirConnect(),
       checkForUpdates: () => this.checkForUpdates(),
+      setTesting: (on) => this.setTesting(on),
       installUpdate: () => this.installUpdate(),
       chooseLibraryFolder: (c) => this.chooseLibraryFolder(c),
       resetLibraryFolder: () => this.resetLibraryFolder(),

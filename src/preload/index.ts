@@ -21,6 +21,7 @@ const api: GsccaApi = {
   openLibraryFolder: call('openLibraryFolder') as GsccaApi['openLibraryFolder'],
   openGameSirConnect: call('openGameSirConnect') as GsccaApi['openGameSirConnect'],
   checkForUpdates: call('checkForUpdates') as GsccaApi['checkForUpdates'],
+  setTesting: call('setTesting') as GsccaApi['setTesting'],
   installUpdate: call('installUpdate') as GsccaApi['installUpdate'],
   chooseLibraryFolder: call('chooseLibraryFolder') as GsccaApi['chooseLibraryFolder'],
   resetLibraryFolder: call('resetLibraryFolder') as GsccaApi['resetLibraryFolder'],
