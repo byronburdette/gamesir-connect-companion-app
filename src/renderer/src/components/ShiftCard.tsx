@@ -114,7 +114,7 @@ export function ShiftCard(p: Props) {
               {shift.matches.length > 1 && <span className="font-normal text-muted-foreground"> +{shift.matches.length - 1} more</span>}
             </>
           ) : (
-            <span className="font-medium text-muted-foreground">Not saved with any profile</span>
+            <span className="font-medium text-muted-foreground">{shift.remaps.length ? 'Not saved with any profile' : 'Empty'}</span>
           )}
         </span>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">

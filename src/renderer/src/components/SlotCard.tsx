@@ -72,9 +72,16 @@ export function SlotCard(p: Props) {
               </Tip>
             )}
             {slot.shiftFit === 'other' && (
-              <Tip content="This slot’s profile has its own Shift layer, but a different one is loaded, so its Shift button does someone else’s actions. Load its layer from the Shift layer card, or turn on Auto-swap.">
+              <Tip content="This slot’s profile has its own Shift layer, but a different one is loaded, so its Shift button does someone else’s actions. Load its layer from the Shift layer card.">
                 <Badge variant="warning">
                   <Layers /> {slot.shiftOtherName ? `Shift: ${slot.shiftOtherName}’s` : 'Shift: another layer'}
+                </Badge>
+              </Tip>
+            )}
+            {slot.shiftFit === 'empty' && (
+              <Tip content="The Shift layer is unloaded, so holding this slot’s Shift button gives plain gamepad input. Load this profile’s own layer from the Shift layer card.">
+                <Badge variant="warning">
+                  <Layers /> Shift layer empty
                 </Badge>
               </Tip>
             )}

@@ -205,10 +205,13 @@ async function cmdList(a: Args): Promise<void> {
     for (const n of dec.notes) say(`    · ${n}`)
     let shiftFit: string | null = null
     if (dec.usesShift && match) {
-      shiftFit = !match.profile.blocks.shift ? 'unsaved' : match.profile.blocks.shift === shiftHex ? 'own' : 'other'
+      const shiftEmpty = !!result.shift && driver.decode('shift', result.shift).remaps.length === 0
+      shiftFit = !match.profile.blocks.shift ? 'unsaved' : match.profile.blocks.shift === shiftHex ? 'own' : shiftEmpty ? 'empty' : 'other'
       say(
         shiftFit === 'own'
           ? '    · Its own Shift layer is loaded'
+          : shiftFit === 'empty'
+            ? `    · ⚠ The Shift layer is empty (unloaded); load its own with: gscca load-shift "${match.profile.name}"`
           : shiftFit === 'other'
             ? `    · ⚠ A different Shift layer is loaded${shiftOwners[0] ? ` ("${shiftOwners[0].profile.name}")` : ''}; load its own with: gscca load-shift "${match.profile.name}"`
             : '    · ⚠ Its profile was saved without a Shift layer (save the slot again to keep it)'
@@ -220,7 +223,7 @@ async function cmdList(a: Args): Promise<void> {
   if (result.shift) {
     const dec = driver.decode('shift', result.shift)
     const users = result.slots.filter((x) => driver.decode(x.id, x.bytes).usesShift).map((x) => x.id)
-    say(`\n  Shift layer: ${shiftOwners.length ? shiftOwners.map((e) => `"${e.profile.name}"`).join(', ') : 'not saved with any profile'} · ${users.length ? `used by slot ${users.join(', ')}` : 'no slot uses Shift'}`)
+    say(`\n  Shift layer: ${shiftOwners.length ? shiftOwners.map((e) => `"${e.profile.name}"`).join(', ') : dec.remaps.length ? 'not saved with any profile' : 'empty (unloaded)'} · ${users.length ? `used by slot ${users.join(', ')}` : 'no slot uses Shift'}`)
     say(`    ${summary(driver, dec)}`)
     json.shift = { owners: shiftOwners.map((e) => e.profile.name), usedBy: users, remaps: dec.remaps }
   }

@@ -409,6 +409,7 @@ export class AppService {
         if (m && shiftHex) {
           if (!m.profile.blocks.shift) view.shiftFit = 'unsaved'
           else if (m.profile.blocks.shift === shiftHex) view.shiftFit = 'own'
+          else if (shift && shift.remaps.length === 0) view.shiftFit = 'empty'
           else {
             view.shiftFit = 'other'
             view.shiftOtherName = shift?.matches[0]?.name
@@ -605,7 +606,8 @@ export class AppService {
           onProgress: progress(target === 'shift' ? 'shift' : 'slot')
         })
         if (r.backupFile) backupFiles.push(r.backupFile)
-        done.push(r.written ? `${blockLabel(target)} now holds ${src.label}.` : `${blockLabel(target)} already held ${src.label}.`)
+        if (ref.kind === 'empty') done.push(r.written ? 'The Shift layer is now empty.' : 'The Shift layer was already empty.')
+        else done.push(r.written ? `${blockLabel(target)} now holds ${src.label}.` : `${blockLabel(target)} already held ${src.label}.`)
 
         // Deliberate, opt-in: the profile's own Shift layer comes along only when asked for.
         const prof = ref.kind === 'profile' && target !== 'shift' ? this.entryById(ref.id).profile : undefined

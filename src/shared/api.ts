@@ -54,9 +54,10 @@ export interface SlotView {
    * For a slot that uses Shift: whether the Shift layer on the controller is this slot's own.
    * 'own' = the matched profile's Shift layer is loaded; 'other' = a different one is loaded
    * (otherName says whose, if known); 'unsaved' = the matched profile was saved without a Shift layer;
+   * 'empty' = the Shift layer is unloaded (no remaps), so holding Shift gives plain gamepad input;
    * undefined = not applicable (slot doesn't use Shift, or doesn't match a profile).
    */
-  shiftFit?: 'own' | 'other' | 'unsaved'
+  shiftFit?: 'own' | 'other' | 'unsaved' | 'empty'
   shiftOtherName?: string
 }
 
