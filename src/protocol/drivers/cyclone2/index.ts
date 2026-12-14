@@ -3,7 +3,7 @@
 import type { BlockInfo, BlockKind, ByteRange, Detection, DeviceInfo, Driver, HidDeviceInfo, Transport } from '../../types'
 import { ProtocolError } from '../../types'
 import { BUTTON_NAMES } from './keycodes'
-import { LIGHT_SIZE, MOTOR_RANGE, SLOT_SIZE, decodeSlot } from './decode'
+import { LIGHT_SIZE, MOTOR_RANGE, SLOT_SIZE, decodeSlot, emptyShiftBlock } from './decode'
 
 const VID = 0x3537
 const CONFIG_USAGE_PAGE = 0xfff0
@@ -112,6 +112,8 @@ export const cyclone2: Driver = {
   slotCount: 4,
   capabilities: { backButtons: true, gyro: true, shiftLayer: true, lighting: true, macros: true, triggerRemap: true },
   buttonNames: BUTTON_NAMES,
+
+  emptyShift: (current: Uint8Array) => emptyShiftBlock(current),
 
   detect(d: HidDeviceInfo): Detection | null {
     if (d.vendorId !== VID || d.usagePage !== CONFIG_USAGE_PAGE) return null

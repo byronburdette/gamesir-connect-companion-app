@@ -109,6 +109,19 @@ export interface WriteSource {
   model: string
   firmware?: string
   bytes: Uint8Array
+  /**
+   * Instead of fixed bytes: work the target out from the block as just read (e.g. an empty Shift
+   * layer keeps the current stick settings). `bytes` is then ignored. `onlyFor` limits the target.
+   */
+  fromCurrent?: (current: Uint8Array) => Uint8Array
+  onlyFor?: string
+}
+
+/** An empty Shift layer, made from whatever Shift layer is on the controller when it's written. */
+export function sourceEmptyShift(driver: Driver): WriteSource {
+  const make = driver.emptyShift
+  if (!make) throw new ProtocolError(`${driver.name} can't make an empty Shift layer.`, 'REFUSED')
+  return { label: 'an empty Shift layer', model: driver.id, bytes: new Uint8Array(0), fromCurrent: (c) => make(c), onlyFor: 'shift' }
 }
 
 export function sourceFromProfile(p: ProfileFile): WriteSource {
@@ -125,20 +138,23 @@ export function sourceFromBackup(b: BackupFile): WriteSource {
   return { label: `backup from ${b.createdAt}`, model: b.model, firmware: b.firmware, bytes: fromHex(b.blocks.slot) }
 }
 
-function checkCompatible(driver: Driver, slot: string, src: WriteSource): Uint8Array {
+function checkCompatible(driver: Driver, slot: string, src: WriteSource): number {
   if (src.model !== driver.id) throw new ProtocolError(`${src.label} is for model ${src.model}, but the connected controller is ${driver.id}. Refusing to load it.`, 'REFUSED')
   // Targets: the slots and the Shift layer. Never Light (global, cosmetic, not in profiles).
   const b = driver.listBlocks().find((x) => x.id === slot && (x.kind === 'slot' || x.kind === 'shift'))
   if (!b) throw new ProtocolError(`Target must be a slot (1-${driver.slotCount}) or the Shift layer`, 'REFUSED')
   if (!b.writable) throw new ProtocolError(`${b.label} is not writable`, 'REFUSED')
-  if (src.bytes.length !== b.size) throw new ProtocolError(`${src.label} has ${src.bytes.length} bytes; ${b.label} needs ${b.size}`, 'REFUSED')
-  return src.bytes
+  if (src.onlyFor && src.onlyFor !== slot) throw new ProtocolError(`${src.label} can only be written to ${src.onlyFor}`, 'REFUSED')
+  if (!src.fromCurrent && src.bytes.length !== b.size) throw new ProtocolError(`${src.label} has ${src.bytes.length} bytes; ${b.label} needs ${b.size}`, 'REFUSED')
+  return b.size
 }
 
 async function plan(t: Transport, driver: Driver, slot: string, src: WriteSource): Promise<WritePlan> {
-  const target = checkCompatible(driver, slot, src)
+  const size = checkCompatible(driver, slot, src)
   const info = await driver.getInfo(t)
   const current = await driver.readBlock(t, slot)
+  const target = src.fromCurrent ? src.fromCurrent(current) : src.bytes
+  if (target.length !== size) throw new ProtocolError(`${src.label} has ${target.length} bytes; ${slot} needs ${size}`, 'REFUSED')
   const ranges = diffRanges(current, target)
   const packets = ranges.flatMap((r) => driver.planWrite(slot, r.start, target.subarray(r.start, r.end)))
   const warnings: string[] = []

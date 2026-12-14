@@ -189,6 +189,7 @@ export default function App() {
                     dragged={dragged}
                     onLoad={requestShift}
                     onRestore={() => setWriteReq({ slot: 'shift', slotLabel: 'the Shift layer', source: { kind: 'restore' } })}
+                    onUnload={() => setWriteReq({ slot: 'shift', slotLabel: 'the Shift layer', source: { kind: 'empty' } })}
                   />
                 )}
                 </>

@@ -170,7 +170,8 @@ export interface WriteOptionsView {
   withShift?: boolean
 }
 
-export type WriteSourceRef = { kind: 'profile'; id: string } | { kind: 'restore' }
+/** 'empty': an empty Shift layer (Shift target only). */
+export type WriteSourceRef = { kind: 'profile'; id: string } | { kind: 'restore' } | { kind: 'empty' }
 
 export interface WriteProgress {
   /** 'slot' or 'shift': which block is being written. */

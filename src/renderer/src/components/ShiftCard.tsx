@@ -1,5 +1,5 @@
 import { useDroppable } from '@dnd-kit/core'
-import { CheckCircle2, ChevronDown, Download, History, Info, Layers, MoreHorizontal, XCircle } from 'lucide-react'
+import { CheckCircle2, ChevronDown, Download, Eraser, History, Info, Layers, MoreHorizontal, XCircle } from 'lucide-react'
 import type { AutoShiftStatus, ProfileView, ShiftView } from '../../../shared/api'
 import { cn } from '@/lib/utils'
 import { fmtDate } from '@/lib/state'
@@ -26,6 +26,7 @@ interface Props {
   dragged: ProfileView | null
   onLoad: (profileId: string) => void
   onRestore: () => void
+  onUnload: () => void
 }
 
 /** The controller's one Shift layer: whose it is, which slots use it, hot-swap target, auto-swap switch. */
@@ -127,6 +128,9 @@ export function ShiftCard(p: Props) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem disabled={!shift.remaps.length || !p.canWrite} onSelect={p.onUnload}>
+                <Eraser /> Unload Shift layer…
+              </DropdownMenuItem>
               <DropdownMenuItem disabled={!shift.restorable || !p.canWrite} onSelect={p.onRestore}>
                 <History /> Restore previous
               </DropdownMenuItem>

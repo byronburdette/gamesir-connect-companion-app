@@ -19,6 +19,7 @@ import {
   sourceFromBackup,
   sourceFromProfile,
   sourceFromProfileShift,
+  sourceEmptyShift,
   writeSlot,
   WriteFailure,
   type WriteSource
@@ -477,6 +478,10 @@ export class AppService {
     if (ref.kind === 'profile') {
       const p = this.entryById(ref.id).profile
       return target === 'shift' ? sourceFromProfileShift(p) : sourceFromProfile(p)
+    }
+    if (ref.kind === 'empty') {
+      if (target !== 'shift') throw new Error('Only the Shift layer can be emptied.')
+      return sourceEmptyShift(this.requireReady(false).driver)
     }
     const b = await restorableBackup(this.requireLibrary(), target)
     if (!b) throw new Error(`No backup to restore for ${target === 'shift' ? 'the Shift layer' : `slot ${target}`}.`)

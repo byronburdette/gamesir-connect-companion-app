@@ -202,3 +202,26 @@ export function decodeSlot(bytes: Uint8Array): DecodedBlock {
 
   return { name: raw.ProfileName, remaps, notes, usesShift, raw }
 }
+
+/**
+ * An empty Shift layer (SPEC.md "Shift layers": unload). Matches a slot GameSir Connect shows as
+ * having no remaps: face/shoulder/stick/D-pad/system button modules all zero; L4/R4 mapped to
+ * themselves (Connect's default) with turbo, toggle and macro off; trigger turbo, remap and toggle
+ * off. Everything else (name, Fun_Data, trigger dead zones/curves, sticks, gyro) is kept as is.
+ */
+export function emptyShiftBlock(current: Uint8Array): Uint8Array {
+  if (current.length !== SLOT_SIZE) throw new Error(`Shift block must be ${SLOT_SIZE} bytes`)
+  const b = new Uint8Array(current)
+  BUTTONS_7.forEach((_, i) => b.fill(0, OFFSETS.buttons + i * 7, OFFSETS.buttons + (i + 1) * 7))
+  for (const [name, self] of [['FL1', 17], ['FR1', 18]] as const) {
+    const o = OFFSETS[name]
+    b.set([0, 0, 1, self, 0, 0, 0, 0], o) // turbo off, map to itself, toggle off, macro status off
+  }
+  for (const name of ['L2', 'R2'] as const) {
+    const o = OFFSETS[name]
+    b[o] = 0 // turbo_en
+    b.fill(0, o + 7, o + 11) // map_en + 3 values
+    b[o + 11] = 0 // toggle_en
+  }
+  return b
+}

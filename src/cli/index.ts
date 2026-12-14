@@ -10,7 +10,7 @@ import type { DecodedBlock, Driver, Remap } from '../protocol/types'
 import { ProtocolError } from '../protocol/types'
 import type { PacketLog } from '../protocol/hid-transport'
 import { findProfile, listProfiles, saveProfile, sanitizeFileName, writeJson } from '../library/library'
-import { listBackups, planWrite, restorableBackup, sourceFromBackup, sourceFromProfile, sourceFromProfileShift, writeSlot, type WritePlan, type WriteSource } from '../core/operations'
+import { listBackups, planWrite, restorableBackup, sourceFromBackup, sourceFromProfile, sourceFromProfileShift, sourceEmptyShift, writeSlot, type WritePlan, type WriteSource } from '../core/operations'
 import { diffRanges } from '../protocol/diff'
 import { appDataDir, dumpsDir, profilesDir } from '../library/paths'
 import { checkLibraryDir, loadSettings, requireLibraryDir, resolveLibraryDir, saveSettings } from '../library/settings'
@@ -70,6 +70,8 @@ Usage: gscca <command> [options]
                             Shift layer needs --shift (load that layer too) or --no-shift.
   load-shift <name>         Load only the Shift layer saved with profile <name>
        [--dry-run] [--yes]  (the controller has one Shift layer, shared by every slot)
+  unload-shift [--dry-run] [--yes]  Empty the Shift layer: holding Shift then gives plain
+                            gamepad input (backed up first; undo with restore shift)
   restore <slot|shift> [--yes]  Put back what the last load replaced (newest backup)
   backups [slot]            List backups in the library's backups folder
   status                    ready / asleep / not_found (enumeration only)
@@ -434,6 +436,13 @@ async function cmdLoadShift(a: Args): Promise<void> {
   await runWrite(a, found, 'shift', src, dir, 'load')
 }
 
+/** Unload the Shift layer: write an empty one (every Shift remap off; stick/trigger feel kept). */
+async function cmdUnloadShift(a: Args): Promise<void> {
+  const dir = await libraryDir(a)
+  const found = await requireController()
+  await runWrite(a, found, 'shift', sourceEmptyShift(found.driver), dir, 'load')
+}
+
 async function cmdRestore(a: Args): Promise<void> {
   const dir = await libraryDir(a)
   const found = await requireController()
@@ -660,6 +669,24 @@ async function cmdSelftest(a: Args): Promise<void> {
   swapped[0x2a] = 1 // shift_value
   const dw = driver.decode('4', swapped)
   check(!dw.usesShift && dw.notes.includes('Left stick and D-pad swapped'), 'Fun_Data shift_en/shift_value is the stick/D-pad swap, not the Shift layer')
+  // Unloading: an empty Shift layer clears every remap/turbo/toggle/macro and keeps everything else.
+  const layer = new Uint8Array(SLOT_SIZE)
+  for (let i = 0x226; i < 0x2a8; i++) layer[i] = (i * 7) & 0xff // stick/gyro settings: must survive
+  layer[0x40 + 8 * 7 + 2] = 1; layer[0x40 + 8 * 7 + 3] = 106 // A → X
+  layer[0x40 + 5 * 7] = 1 // RB turbo
+  layer[0x40 + 9 * 7 + 6] = 1 // B toggle
+  layer[0xb2] = 1; layer[0xb3] = 231 // L4 → Shift
+  layer[0xb0 + 7] = 1 // L4 macro on
+  layer[0x14f + 2] = 1; layer[0x14f + 3] = 99 // R4 → K
+  layer[0x1ee] = 1; layer[0x1ee + 7] = 1; layer[0x1ee + 8] = 105 // LT turbo, LT → Z
+  check(driver.decode('shift', layer).remaps.length >= 6, 'test Shift layer has remaps to clear')
+  const emptied = driver.emptyShift!(layer)
+  check(driver.decode('shift', emptied).remaps.length === 0, 'an empty Shift layer has no remaps, turbo, toggle or macros')
+  check(emptied.subarray(0x226).every((v, i) => v === layer[0x226 + i]), '…and keeps the stick and gyro settings byte for byte')
+  check(emptied[0xb2] === 1 && emptied[0xb3] === 17 && emptied[0x151] === 1 && emptied[0x152] === 18, '…with L4/R4 mapped to themselves (Connect\'s default)')
+  check(driver.emptyShift!(emptied).every((v, i) => v === emptied[i]), '…and emptying it again changes nothing')
+  const es = sourceEmptyShift(driver)
+  check(es.onlyFor === 'shift', 'the empty-Shift source can only target the Shift layer')
   const noShift = { name: 'n', origin: { model: 'C2', firmware: '3.4.6' }, blocks: { slot: '00' } } as unknown as ProfileFile
   check((() => { try { sourceFromProfileShift(noShift); return false } catch (e) { return e instanceof ProtocolError && e.code === 'REFUSED' } })(), 'a profile without a Shift layer cannot be loaded as one')
 
@@ -717,6 +744,8 @@ async function main(): Promise<void> {
       return cmdLoad(a)
     case 'load-shift':
       return cmdLoadShift(a)
+    case 'unload-shift':
+      return cmdUnloadShift(a)
     case 'restore':
       return cmdRestore(a)
     case 'backups':

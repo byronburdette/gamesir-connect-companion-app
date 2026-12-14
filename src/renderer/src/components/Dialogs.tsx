@@ -180,14 +180,15 @@ export function WriteDialog({
   }
 
   const isRestore = req?.source.kind === 'restore'
+  const isUnload = req?.source.kind === 'empty'
   const isShift = req?.slot === 'shift'
   const pct = progress && progress.total ? Math.round((progress.done / progress.total) * 100) : 0
   const what = progress?.block === 'shift' ? 'the Shift layer' : 'the slot'
   const phaseLabel = { backup: `Backing up ${what}…`, write: `Writing ${what}…`, verify: `Reading ${what} back to verify…` }
   const shiftWrites = !!plan?.shift && withShift && !plan.shift.noop
   const nothingToDo = !!plan && plan.noop && !shiftWrites
-  const title = isShift ? (isRestore ? 'Restore the Shift layer' : 'Load a Shift layer') : `${isRestore ? 'Restore' : 'Load into'} ${req?.slotLabel}`
-  const action = isShift ? (isRestore ? 'Restore Shift layer' : 'Load Shift layer') : `${isRestore ? 'Restore' : 'Load'} into ${req?.slotLabel}`
+  const title = isShift ? (isUnload ? 'Unload the Shift layer' : isRestore ? 'Restore the Shift layer' : 'Load a Shift layer') : `${isRestore ? 'Restore' : 'Load into'} ${req?.slotLabel}`
+  const action = isShift ? (isUnload ? 'Unload Shift layer' : isRestore ? 'Restore Shift layer' : 'Load Shift layer') : `${isRestore ? 'Restore' : 'Load'} into ${req?.slotLabel}`
 
   return (
     <Dialog open={!!req} onOpenChange={(o) => !o && phase !== 'writing' && onClose()}>
@@ -217,7 +218,13 @@ export function WriteDialog({
             {plan.warnings.map((w) => (
               <Warn key={w}>{w}</Warn>
             ))}
-            {isShift && plan.shiftUsers && (
+            {isUnload && (
+              <p className="text-xs text-muted-foreground">
+                All of the Shift layer’s remaps are switched off. Holding Shift then gives normal gamepad input. Stick and trigger settings stay as they are.
+                You can undo this with <span className="font-medium text-foreground">Restore previous</span>.
+              </p>
+            )}
+            {isShift && !isUnload && plan.shiftUsers && (
               <p className="text-xs text-muted-foreground">
                 {plan.shiftUsers.length
                   ? `Slots that use Shift, and will use this layer: ${userList(plan.shiftUsers)}.`

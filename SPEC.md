@@ -82,6 +82,8 @@ The controller has **one** Shift layer, shared by all 4 slots (PROTOCOL.md §7).
 - **Auto-swap (user request, 2026-12-13): built, but locked off.** The request: a switch, off by default, with a tooltip explaining what it does and its effects. When on, the app would watch the active slot and load that slot's profile's Shift layer whenever the slot changes. Hardware tests showed that any command the app sends puts the controller in "app" mode, which suspends Shift: checking every 2 s made about half of Shift presses fail, and with no commands the controller never reports slot changes (PROTOCOL.md §7). **Decided (user, 2026-12-13): keep it simple.** Shift layers are swapped by hand from the Shift card. The auto-swap switch is **hidden from the UI** (Shift card and Settings) because it can't work, and the service refuses to turn it on. The code stays behind a dev override (`GSCCA_EXPERIMENTAL_AUTO_SHIFT=1`, which also shows the switch; debug log `GSCCA_DEBUG_AUTO=1`). See "Future ideas".
 - CLI: `load-shift <name>` loads a profile's Shift layer; `restore shift` puts back the previous one.
 
+**Unload (added 2026-12-14).** The Shift card's ⋯ menu has **Unload Shift layer…** (CLI `gscca unload-shift`): it writes an *empty* Shift layer, made by the driver from the current one with every button/trigger remap, turbo, toggle and macro switched off and L4/R4 mapped to themselves (what Connect shows as "no remaps"); stick, trigger-feel and gyro bytes are kept. Holding Shift then gives plain gamepad input. Backed up first like any write, so **Restore previous** undoes it.
+
 ## Future ideas (not planned yet)
 
 Possible ways to get automatic Shift swapping without breaking Shift (PROTOCOL.md §7 "App mode"). Each needs a decision and hardware testing first.

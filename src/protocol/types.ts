@@ -117,6 +117,11 @@ export interface Driver {
   planWrite(blockId: string, offset: number, bytes: Uint8Array): number[][]
   writeRange(t: Transport, blockId: string, offset: number, bytes: Uint8Array, onProgress?: (done: number, total: number) => void): Promise<void>
   decode(blockId: string, bytes: Uint8Array): DecodedBlock
+  /**
+   * An empty Shift layer, made from the current Shift block (pure): every remap, turbo, toggle and
+   * macro switched off, every other byte (stick and trigger feel, etc.) kept. Optional per model.
+   */
+  emptyShift?(current: Uint8Array): Uint8Array
   /** Ranges excluded from the identity hash for a block kind (bytes the controller changes by itself). */
   hashMask(kind: BlockKind): ByteRange[]
 }
